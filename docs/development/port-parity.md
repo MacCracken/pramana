@@ -1256,7 +1256,8 @@ and exp cores and the exact two-sum, Dekker product and round-to-odd sum that M2
 P9; ledger L12): 58 functions in `src/crmath.cyr`, a `const`, and 59 tables in `src/crmath_data.cyr`. Every name is
 renamed `_km_` → `_pmn_km_`, and a comment line the longer prefix pushes past 120 columns is wrapped. `--check`
 regenerates and compares, and runs in CI. Two things a closure over `fn` and `var` items alone would miss: kimiya's
-`_KM_INF` is a `const` in `mathx.cyr`, not a table; and the headers must not be renamed.
+`_KM_INF` is a `const` in `mathx.cyr`, not a table; and the headers must not be renamed. pramana 2.0.2 re-vendors from kimiya's tag
+2.0.2, whose tables are `const` string literals: §14.
 
 **The golden rows.** The harness dispatches exp, ln, exp_m1, powf, sin, cos and atan (as atan2(x, 1), the same value)
 to them, with their class-C bounds at **0 ulp** (ADR 009). ln_1p, tan and log2 keep their interim counterparts and
@@ -4646,3 +4647,51 @@ The twelfth, the bounded argument taking 0, is equivalent: steps or an AR order 
   pending. The script now counts the PartialEq derive and `pub async fn`.
 - **The audit.** No aborting construct in `src/soorat.cyr`, `src/ai.cyr` or `src/ai_sandhi.cyr`. Every buffer is
   checked for null and aliasing, and every temporary is a pool claim or a freelist block freed on every path.
+
+## 14. 2.0.2: kimiya 2.0.2 re-vendored (2026-12-08)
+
+kimiya 2.0.2 writes its ten tables as `const` string literals and quiets a signaling NaN argument in every NaN branch
+(`x + x`, or `x + y` for pow and atan2). `scripts/vendor_crmath.py` now gathers the data file's `const` items with its
+`var`s and copies each line byte for byte, renamed only. pramana's own `_pmn_log1p_td` reads its table without `&`,
+and its log1p and tan return `x + x` for a NaN. Every measurement below compares the 2.0.1 tag (exported with `git
+archive`) with the 2.0.2 tree, each built on cyrius 6.7.18.
+
+- **The primitives, bit for bit.** A seeded probe (not committed) calls 31 entry points: exp, expm1 and ln, each with
+  its `_fast` and `_acc` paths; sin, cos and atan2; pow with its two paths; pramana's log1p, tan and log2 with theirs;
+  atan and cbrt; and the internals pramana's own code calls (`_pmn_km_ln_core`, `_pmn_km_exp_core`,
+  `_pmn_km_ln_acc_td`, `_pmn_km_exp_acc_core`, `_pmn_log1p_td`). Each gets 2·10⁵ raw 64-bit patterns, 2·10⁵
+  log-uniform values and a 24-value special list (pairs for pow and atan2): about 11.4 million calls a target. Over
+  every call whose inputs hold no signaling NaN, the results are 2.0.1's bit for bit, NaN results included, for 30 of
+  the 31 on each of x86_64 ELF, PE and aarch64. atan2's differ only where both arguments are NaN (below), and their
+  NaN-blind hash is 2.0.1's. Over every call, a NaN-blind hash moves only for pow, by its 15 calls with (sNaN, ±0) or
+  (+1, sNaN).
+- **The library, bit for bit.** The parity replay, with every result word of every row (f64 bits, integers and text)
+  folded into a digest per module: all 20 modules' digests are 2.0.1's on each of the three targets. The corpus holds
+  no signaling NaN outside two `is_nan` and `is_finite` rows, and no row expects one back. The replay itself is
+  unchanged: 315,210 rows ok and 54,353 accepted, on three targets.
+- **Signaling NaNs.** Over the probe, 2.0.1 returned 2,257 signaling NaNs and 2.0.2 returns 55, all from
+  `f64::cbrt`, which is the stdlib's `ganita_f64_cbrt` (roadmap). Each primitive returns the argument with its quiet bit
+  set and its sign and payload kept: exp(0x7FF4…) = 0x7FFC…, ln(0xFFF0…01) = 0xFFF8…01. pow(sNaN, ±0) and
+  pow(+1, sNaN) are a quiet NaN (2.0.1: 1); pow(qNaN, +0) and pow(+1, qNaN) are still 1.
+- **Two NaN arguments.** atan2 of two quiet NaNs returns its second argument's NaN, where 2.0.1 returned the
+  first's, on every target: `x + y` keeps the first operand of the addition, which is x, as glibc's atan2 does. pow of
+  two quiet NaNs keeps its first, as before.
+- **A new target dependence.** pow and atan2 with one quiet and one signaling NaN operand: `x + y` keeps the first
+  operand on x86 and the first signaling one on aarch64, so 12 of the 49 pairs of seven special values differ between
+  the targets in their NaN bits (2.0.1: none). Two quiet NaNs, or two signaling ones, agree. glibc's pow and atan2 do
+  the same, so 1.3.0 differs between its targets there too. The decision is on the roadmap.
+- **Unchanged, measured at both versions.** Four modules (descriptive, dist, linalg, special) have NaN results whose
+  sign is the hardware's default NaN, so their full digests differ between x86 and aarch64 while their NaN-blind
+  digests agree. That is so at 2.0.1 and at 2.0.2 alike.
+- **Static data** (`size -A`). A program that includes only `dist/pramana.cyr`, with its stdlib leaves:
+
+  | Build | 2.0.1 `.bss` | 2.0.2 `.bss` | `.rodata` |
+  |---|---|---|---|
+  | x86_64 ELF | 97,728 B | 44,528 B | +53,160 B |
+  | aarch64 | 97,472 B | 44,320 B | +53,160 B |
+  | the `[lib.ai]` consumer with `lib/sandhi.cyr`, x86_64 | 215,408 B | 162,208 B | |
+
+  The tables' 53,152 B move from `.bss` to `.rodata`, which the advisory does not count. The `[lib.ai]` consumer still
+  prints the advisory: sandhi's stdlib leaves are about 127 KB alone (ledger §10). A program that also includes kimiya
+  2.0.2's `src/mathx_data.cyr` resolves each of pramana's eight table names to kimiya's own address, and adds 194 B of
+  `.rodata` (kimiya's two other tables): the compiler stores each table's bytes once.

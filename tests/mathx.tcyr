@@ -17,6 +17,35 @@ fn is_bits(x: f64, w): i64 {
     return 0;
 }
 
+# pramana's own correctly rounded entry `id` at x (src/crmath_ext.cyr, which jivanu, jantu, bodh, sangha and ganita
+# copy): 0–2 log1p, its `_fast` and its `_acc`; 3–5 tan; 6–8 log2. Returns (the result's bits, the `_fast` flag, or 1).
+fn own_entry(id, x: f64): (i64, i64) {
+    if (id == 0) { var r0: f64 = _pmn_cr_log1p(x); return (load64(&r0), 1); }
+    if (id == 1) { var a1, o1 = _pmn_cr_log1p_fast(x); var r1: f64 = a1; return (load64(&r1), o1); }
+    if (id == 2) { var r2: f64 = _pmn_cr_log1p_acc(x); return (load64(&r2), 1); }
+    if (id == 3) { var r3: f64 = _pmn_cr_tan(x); return (load64(&r3), 1); }
+    if (id == 4) { var a4, o4 = _pmn_cr_tan_fast(x); var r4: f64 = a4; return (load64(&r4), o4); }
+    if (id == 5) { var r5: f64 = _pmn_cr_tan_acc(x); return (load64(&r5), 1); }
+    if (id == 6) { var r6: f64 = _pmn_cr_log2(x); return (load64(&r6), 1); }
+    if (id == 7) { var a7, o7 = _pmn_cr_log2_fast(x); var r7: f64 = a7; return (load64(&r7), o7); }
+    var r8: f64 = _pmn_cr_log2_acc(x);
+    return (load64(&r8), 1);
+}
+
+# The number of the nine NaNs at `nans` for which own entry `id` gives other than the NaN quieted (quiet bit 2^51 set,
+# sign and payload kept, so a quiet NaN comes back as it is), or a `_fast` flag other than 1.
+fn own_entry_misses(id, nans): i64 {
+    var miss = 0;
+    for (var k = 0; k < 9; k = k + 1) {
+        var b = load64(nans + k * 8);
+        var x: f64 = 0.0;
+        store64(&x, b);
+        var got, ok = own_entry(id, x);
+        if (got != (b | 0x0008000000000000) || ok != 1) { miss = miss + 1; }
+    }
+    return miss;
+}
+
 # Runs the f64 surface's tests; returns the number that failed, the exit status.
 fn main() {
     alloc_init();
@@ -112,6 +141,59 @@ fn main() {
     var x16: f64 = x8 * x8;
     var p25: f64 = (x * x8) * x16;
     assert(is_bits(_pmn_powi(x, 25), bits(p25)) == 1, "x^25 = (x · x^8) · x^16, LLVM's order");
+
+    # kimiya 2.0.2's NaN branches return x + x (pow and atan2: x + y), and so do pramana's log1p and tan: a signaling
+    # NaN comes back quieted, its sign and payload kept, as glibc gives `f64::exp` and the rest. One NaN operand, so
+    # the bits are the same on x86 and aarch64. 2.0.1 returned the signaling NaN itself, and pow(sNaN, ±0) and
+    # pow(+1, sNaN) gave 1, which C99 Annex F and IEEE 754-2019 §9.2.1 give for a quiet NaN only.
+    test_group("2.0.2: a signaling NaN argument gives a quiet NaN");
+    var sn: f64 = 0x7FF4000000000000;
+    var msn: f64 = 0.0;
+    store64(&msn, 0xFFF0000000000001);             # −sNaN, payload 1 (a hex f64 literal with the top bit set warns)
+    var qs = 0x7FFC000000000000;                   # sn quieted
+    var qms = 0xFFF8000000000001;                  # msn quieted
+    assert(is_bits(_pmn_exp(sn), qs) == 1 && is_bits(_pmn_exp(msn), qms) == 1, "exp");
+    assert(is_bits(_pmn_exp_m1(sn), qs) == 1 && is_bits(_pmn_exp_m1(msn), qms) == 1, "exp_m1");
+    assert(is_bits(_pmn_ln(sn), qs) == 1 && is_bits(_pmn_ln(msn), qms) == 1, "ln");
+    assert(is_bits(_pmn_ln_1p(sn), qs) == 1 && is_bits(_pmn_ln_1p(msn), qms) == 1, "ln_1p (pramana's own)");
+    assert(is_bits(_pmn_log2(sn), qs) == 1 && is_bits(_pmn_log2(msn), qms) == 1, "log2 (on kimiya's ln ladder)");
+    assert(is_bits(_pmn_sin(sn), qs) == 1 && is_bits(_pmn_sin(msn), qms) == 1, "sin");
+    assert(is_bits(_pmn_cos(sn), qs) == 1 && is_bits(_pmn_cos(msn), qms) == 1, "cos");
+    assert(is_bits(_pmn_tan(sn), qs) == 1 && is_bits(_pmn_tan(msn), qms) == 1, "tan (pramana's own)");
+    assert(is_bits(_pmn_atan(sn), qs) == 1 && is_bits(_pmn_atan(msn), qms) == 1, "atan (atan2(x, 1))");
+    assert(is_bits(_pmn_powf(sn, two), qs) == 1 && is_bits(_pmn_powf(two, msn), qms) == 1, "powf, either side");
+    assert(is_bits(_pmn_powf(sn, pz), qs) == 1 && is_bits(_pmn_powf(msn, nz), qms) == 1,
+        "powf(sNaN, ±0) is a quiet NaN (2.0.1: 1)");
+    assert(is_bits(_pmn_powf(one, sn), qs) == 1 && is_bits(_pmn_powf(one, msn), qms) == 1,
+        "powf(+1, sNaN) is a quiet NaN (2.0.1: 1)");
+    var qp: f64 = 0x7FF8000000000123;              # a quiet NaN with a payload: its bits are kept as they were
+    assert(is_bits(_pmn_ln_1p(qp), 0x7FF8000000000123) == 1 && is_bits(_pmn_tan(qp), 0x7FF8000000000123) == 1,
+        "ln_1p and tan keep a quiet NaN's bits");
+    assert(is_bits(_pmn_powf(qp, pz), 0x3FF0000000000000) == 1 && is_bits(_pmn_powf(one, qp), 0x3FF0000000000000) == 1,
+        "powf(qNaN, +0) = powf(+1, qNaN) = 1, as before");
+
+    # Every entry of pramana's own log1p, tan and log2 (the `_fast` and `_acc` paths too, which the copiers call by
+    # name), bit for bit on five signaling NaNs (the least and greatest payloads, both signs) and four quiet ones.
+    test_group("2.0.2: pramana's own log1p, tan and log2 entries quiet a signaling NaN");
+    var nans[72];
+    store64(&nans, 0x7FF0000000000001);            # sNaN, the least payload
+    store64(&nans + 8, 0x7FF4000000000000);
+    store64(&nans + 16, 0x7FF7FFFFFFFFFFFF);       # sNaN, the greatest payload
+    store64(&nans + 24, 0xFFF0000000000001);       # −sNaN
+    store64(&nans + 32, 0xFFF4000000000123);       # −sNaN with a payload
+    store64(&nans + 40, 0x7FF8000000000000);       # the quiet NaNs come back as they are
+    store64(&nans + 48, 0xFFF8000000000000);
+    store64(&nans + 56, 0x7FF8000000000123);
+    store64(&nans + 64, 0xFFFFFFFFFFFFFFFF);
+    assert_eq(own_entry_misses(0, &nans), 0, "_pmn_cr_log1p: each NaN quieted, its sign and payload kept");
+    assert_eq(own_entry_misses(1, &nans), 0, "_pmn_cr_log1p_fast: the same, flagged 1");
+    assert_eq(own_entry_misses(2, &nans), 0, "_pmn_cr_log1p_acc: the same");
+    assert_eq(own_entry_misses(3, &nans), 0, "_pmn_cr_tan: the same");
+    assert_eq(own_entry_misses(4, &nans), 0, "_pmn_cr_tan_fast: the same, flagged 1");
+    assert_eq(own_entry_misses(5, &nans), 0, "_pmn_cr_tan_acc: the same");
+    assert_eq(own_entry_misses(6, &nans), 0, "_pmn_cr_log2 (kimiya's ln ladder): the same");
+    assert_eq(own_entry_misses(7, &nans), 0, "_pmn_cr_log2_fast: the same, flagged 1");
+    assert_eq(own_entry_misses(8, &nans), 0, "_pmn_cr_log2_acc: the same");
 
     return assert_summary();
 }

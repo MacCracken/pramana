@@ -1768,11 +1768,14 @@ KM_EXP = {}                          # kimiya's exp table and constants, read fr
 
 def km_exp_tables(root):
     """Reads kimiya's exp core data from the vendored src/crmath_data.cyr: the 2^(j/512) table's A_j and B_j words and
-    the reduction and Taylor constants, as the port loads them."""
+    the reduction and Taylor constants, as the port loads them. Since kimiya 2.0.2 the table is a `const` string literal
+    of `\\xHH` escapes, its 64-bit words little-endian."""
     text = (root / "src" / "crmath_data.cyr").read_text(encoding="utf-8")
-    block = text[text.index("var _PMN_KM_CR_EXP_T: i64[2048] = {"):]
-    block = block[block.index("{") + 1:block.index("}")]
-    words = [from_bits(int(w, 16)) for w in re.findall(r"0x[0-9A-Fa-f]{16}", block)]
+    m = re.search(r'^const _PMN_KM_CR_EXP_T = "((?:\\x[0-9A-Fa-f]{2})*)";', text, re.M)
+    if not m:
+        raise SystemExit("kimiya's exp table: no `const _PMN_KM_CR_EXP_T` literal in src/crmath_data.cyr")
+    raw = bytes(int(h, 16) for h in re.findall(r"\\x([0-9A-Fa-f]{2})", m.group(1)))
+    words = [from_bits(w) for (w,) in struct.iter_unpack("<Q", raw)] if len(raw) % 8 == 0 else []
     if len(words) != 2048:
         raise SystemExit("kimiya's exp table: expected 2,048 words")
     KM_EXP["T"] = words

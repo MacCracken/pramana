@@ -35,9 +35,14 @@ rounded, ADR 009's bounds are never loosened, and the bits stay the same on ever
       pinned revision
 - [ ] Run `scripts/crverify/run.sh` (the port against MPFR at 1,024 bits, on all three targets) in CI, or on a
       schedule if it is too slow for every push. Today it runs by hand
-- [ ] `pow` on a signaling NaN: `pow(sNaN, ±0)` and `pow(1, sNaN)` give 1.0, where glibc, so 1.3.0, quiets it to a NaN
-      as IEEE 754 asks (2.0.1's audit). A signaling NaN only comes from raw bits; decide between an ADR 007 row and
-      matching 1.3.0
+- [ ] `f64::cbrt` on a signaling NaN returns it unquieted, where glibc, so 1.3.0, gives a quiet NaN. pramana's cbrt is
+      the stdlib's `ganita_f64_cbrt` (cyrius 6.7.18), so the fix is ganita's, filed when the stdlib pin moves. Every
+      other primitive quiets it since 2.0.2
+- [ ] `powf` and `atan2` with one quiet and one signaling NaN operand. Since 2.0.2 (kimiya 2.0.2's `x + y`), the NaN
+      that comes back is the target's choice: x86 keeps the first operand, aarch64 the first signaling one. These inputs
+      alone break "the same bits on every target" (port-parity §14; 12 of the 49 pairs of seven special values).
+      glibc does the same, so 1.3.0 differs between its targets there too. Decide between an ADR 007 row that accepts
+      it and a kimiya request for a target-independent choice
 
 ### Stand-ins, converted as their libraries ship (ADR 008)
 The conversion ledger is the port plan's §10: 16 rows, all open, with 25 `UPSTREAM` notes in `src/`. Each row converts

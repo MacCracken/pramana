@@ -30,12 +30,16 @@
 # accurate path's error (below 2^-135) is past the hardest case expected for 2^64 arguments, about 2^-(53 + 64), as
 # kimiya argues for its expm1 and log10, for which no worst-case table exists either. log1p is exact only at x = 0
 # (log1p(x) rational means 1 + x = e^q), so there are no ties.
-# Special values: log1p(NaN) = NaN, log1p(+∞) = +∞, log1p(−1) = −∞, NaN for x < −1 (−∞ included).
+# Special values: log1p(NaN) = NaN, as x + x: a signaling NaN quieted, its sign and payload kept, as glibc (2.0.2);
+# log1p(+∞) = +∞, log1p(−1) = −∞, NaN for x < −1 (−∞ included).
 
 # The special values, and |x| < 2^-60: (result, 1), or (0, 0) for a finite x > −1 with |x| ≥ 2^-60.
 #must_use
 fn _pmn_log1p_special(x: f64): (f64, i64) {
-    if (x != x) { return (x, 1); }
+    if (x != x) {
+        var q: f64 = x + x;                         # a signaling NaN quieted (2.0.2)
+        return (q, 1);
+    }
     if (x == _PMN_KM_INF) { return (x, 1); }
     var m1: f64 = -1.0;
     if (x < m1) {
@@ -113,16 +117,16 @@ fn _pmn_cr_log1p_fast(x: f64): (f64, i64) {
 # log1p(r) for an exact r with |r| < 2^-9, as a triple-double at out[0..2]: ln's accurate series (Horner on
 # _PMN_KM_CR_LN_ACC to r^16/16, truncation below 2^-144·|r|).
 fn _pmn_log1p_td(r: f64, out) {
-    var sh: f64 = load64(&_PMN_KM_CR_LN_ACC + 336);   # −1/16 (index 3·(16 − 2))
-    var sm: f64 = load64(&_PMN_KM_CR_LN_ACC + 344);
-    var sl: f64 = load64(&_PMN_KM_CR_LN_ACC + 352);
+    var sh: f64 = load64(_PMN_KM_CR_LN_ACC + 336);   # −1/16 (index 3·(16 − 2))
+    var sm: f64 = load64(_PMN_KM_CR_LN_ACC + 344);
+    var sl: f64 = load64(_PMN_KM_CR_LN_ACC + 352);
     var n = 15;
     while (n >= 2) {
         var th, tm, tl = _pmn_km_td_mul_d(sh, sm, sl, r);
         var off = (n - 2) * 24;
-        var ch: f64 = load64(&_PMN_KM_CR_LN_ACC + off);
-        var cm: f64 = load64(&_PMN_KM_CR_LN_ACC + off + 8);
-        var cl: f64 = load64(&_PMN_KM_CR_LN_ACC + off + 16);
+        var ch: f64 = load64(_PMN_KM_CR_LN_ACC + off);
+        var cm: f64 = load64(_PMN_KM_CR_LN_ACC + off + 8);
+        var cl: f64 = load64(_PMN_KM_CR_LN_ACC + off + 16);
         var uh, um, ul = _pmn_km_td_add(ch, cm, cl, th, tm, tl);
         sh = uh;
         sm = um;
@@ -190,8 +194,9 @@ fn _pmn_cr_log1p(x: f64): f64 {
 # so sin|x| and cos|x| are its ±sin r and ±cos r for quadrants k and k + 1 (kimiya's src/crmath.cyr analysis).
 # - |x| < 2^-27: tan x rounds to x (0 < |tan x| − |x| < |x|³/3·(1 + x²) < 2^-54·|x|, below the distance from x to the
 #   midpoint above it; subnormals and ±0 included). tan is transcendental at every algebraic x ≠ 0, so nothing
-#   else is exact or a tie. NaN gives that NaN, ±∞ the quiet NaN. No double is within 2^-61 of a multiple of π/2
-#   (Lefèvre and Muller), so |cos x| > 2^-62 and |tan x| < 2^63: never infinite.
+#   else is exact or a tie. A NaN gives x + x (a signaling NaN quieted, its sign and payload kept, as glibc; 2.0.2),
+#   ±∞ the quiet NaN. No double is within 2^-61 of a multiple of π/2 (Lefèvre and Muller), so |cos x| > 2^-62 and
+#   |tan x| < 2^63: never infinite.
 # - Fast path: one reduction (Cody–Waite below 2^20, Payne–Hanek above, as kimiya's sin), then kimiya's fast
 #   evaluation twice, S = sh + sl for sin|x| and C = ch + cl for cos|x|, each with its absolute bound (es, ec), and
 #   each renormalised by an exact Fast2Sum (the evaluation's hi is only a partial sum). Then T = S/C as a
@@ -212,7 +217,10 @@ fn _pmn_tan_special(x: f64): (f64, i64) {
     var ax = load64(&x) & 0x7FFFFFFFFFFFFFFF;
     if (ax < 0x3E40000000000000) { return (x, 1); }    # |x| < 2^-27
     if (ax >= 0x7FF0000000000000) {
-        if (ax > 0x7FF0000000000000) { return (x, 1); }
+        if (ax > 0x7FF0000000000000) {
+            var q: f64 = x + x;                         # a signaling NaN quieted (2.0.2)
+            return (q, 1);
+        }
         var nan: f64 = _pmn_km_nan();                   # the same quiet NaN on every target
         return (nan, 1);
     }

@@ -5,11 +5,12 @@
 
 ## Version
 
-**2.0.1** (`VERSION`), the P(-1) bug audit and hardening sweep after the port, pending its tag. 2.0.0 was tagged at
-`2a1e358` (2026-11-17) and published by the release workflow. `cyrius.cyml` reads the version through
-`version = "${file:VERSION}"`, and the release workflow checks both against the tag. The zugot recipe
-(`~/Repos/zugot/marketplace/pramana.cyml`) is at 2.0.0, its sha256 still to be filled from the release's
-`SHA256SUMS` (a 2.0.x item on the roadmap); at 2.0.1's tag it moves to 2.0.1.
+**2.0.2** (`VERSION`), pending its tag: kimiya 2.0.2 re-vendored (its tables as `const` string literals, a signaling
+NaN argument quieted), so sangha 2.0.2 can copy kimiya's set from pramana's tag. 2.0.1, the P(-1) bug audit and
+hardening sweep after the port, was tagged at `4a3d02e`, and 2.0.0 at `2a1e358` (2026-11-17). `cyrius.cyml` reads
+the version through `version = "${file:VERSION}"`, and the release workflow checks both against the tag. The zugot
+recipe (`~/Repos/zugot/marketplace/pramana.cyml`) is still at 2.0.0, its sha256 still to be filled from the release's
+`SHA256SUMS` (a 2.0.x item on the roadmap); at 2.0.2's tag it moves to 2.0.2.
 
 The last Rust release is **1.3.0**, tagged at `284eb18` (2026-11-14). Its source, with the hidden `oracle` hooks
 (`94a7153`), is frozen in `rust-old/`: read as text, never built or run (ADR 010). crates.io keeps 1.3.x for Rust
@@ -45,8 +46,9 @@ Plan of record: [`pramana-port-plan.md`](pramana-port-plan.md). Every decision i
 - **Cyrius**: `[lib]` is, in order:
   - `src/error.cyr`;
   - the generated `src/constants.cyr` (112 constants);
-  - the vendored `src/crmath_data.cyr` and `src/crmath.cyr` (kimiya 2.0.1's correctly rounded primitives: 58
-    functions, 59 tables), and `src/crmath_ext.cyr` (pramana's correctly rounded log1p, tan and log2);
+  - the vendored `src/crmath_data.cyr` and `src/crmath.cyr` (kimiya 2.0.2's correctly rounded primitives: 58
+    functions; 8 tables, `const` string literals of 53,152 B in all, and 51 scalars), and `src/crmath_ext.cyr`
+    (pramana's correctly rounded log1p, tan and log2);
   - `src/mathx.cyr` (the Rust f64 surface);
   - the vendored `src/fmtf.cyr` (impetus 2.0.0's serde_json f64 printer, 15 items);
   - `src/pool.cyr` (the work-table pool and the bump allocator);
@@ -160,15 +162,20 @@ Direct (declared in `cyrius.cyml`; 51 files locked in `cyrius.lock`):
 ## Consumers
 
 - **Cyrius:** none declares a pramana dependency yet. `ai` will talk to hoosh 2.12.3 (Cyrius) over its HTTP API.
+- **Cyrius vendors of pramana's source**, by name from its tags (kimiya's `docs/architecture/001-vendored-mathx.md`):
+  sangha copies `src/crmath_data.cyr`, `src/crmath.cyr` and `src/crmath_ext.cyr` (its `_sng_` names), so kimiya's
+  correctly rounded set reaches it through pramana; bodh and ganita's correctly rounded tier copy `src/crmath_ext.cyr`;
+  jantu and jivanu copy `_pmn_log1p_td`. A change to those files' names or table form is announced to them.
 - **Rust (`pramana = "1"`, optional):** bodh, jivanu and sangha, all at 1.0.0. They stay on crates.io 1.x until they
   port.
 
 ## Next
 
-2.0.1 is ready to tag; the maintainer tags and releases it. After it, [`roadmap.md`](roadmap.md)'s 2.0.x continues:
+2.0.2 is ready to tag; the maintainer tags and releases it, and sangha 2.0.2 re-vendors from that tag. After it,
+[`roadmap.md`](roadmap.md)'s 2.0.x continues:
 - the release's loose ends (the zugot recipe, the crates.io 1.3.x notice);
 - a Cyrius threat model;
-- the verification CI doesn't do yet (the vendored sources, `crverify`), and `pow` on a signaling NaN;
+- the verification CI doesn't do yet (the vendored sources, `crverify`), and `f64::cbrt` on a signaling NaN (ganita's);
 - the §10 stand-ins as their libraries ship.
 
 Then 2.1.0: the accuracy findings, D4's StRD shortfalls and the AI client's tools.

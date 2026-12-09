@@ -6,6 +6,116 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-08
+
+A patch that re-vendors kimiya 2.0.2's correctly rounded primitives, so that sangha 2.0.2, which copies kimiya's set
+from pramana's tag, can follow. No public function changes. Every result is bit-identical to 2.0.1's except a NaN's
+bits on the NaN inputs named under **Fixed**: the golden replay (315,210 rows ok and 54,353 accepted, on x86_64 ELF,
+PE and aarch64) passes as before, with every module's digest of every result word equal to 2.0.1's on each target.
+The measurements are in [`port-parity.md`](docs/development/port-parity.md) §14. Vendors of pramana's source: read the
+last section of this entry before re-vendoring.
+
+### Changed
+- **The vendored tables are `const` string literals** (crmath; ledger L1). `scripts/vendor_crmath.py` copies from
+  kimiya's tag 2.0.2 (`a4e70e2`). It now gathers the `const` items of kimiya's `src/mathx_data.cyr` as well as its
+  `var`s: the 8 tables pramana reads, 53,152 B (`_PMN_KM_CR_EXP_T`, `_EXP_ACC`, `_LN_T`, `_LN_ACC`, `_SC_T`, `_TWOPI`,
+  `_ATAN_T`, `_ATAN_ACC`), are each one `const NAME = "\xHH…";   #skip-lint` line, and the 51 scalars stay `var`s.
+  Each line is kimiya's byte for byte, with only its name renamed. Word i of table T is `load64(T + 8·i)`, read
+  without `&`, which cyrius 6.7.18 refuses on a const.
+  - pramana's own reads: `_pmn_log1p_td` (`src/crmath_ext.cyr`) drops its six `&`. The 58 vendored functions come back
+    from the tag already fixed.
+  - Static data, a program that includes only `dist/pramana.cyr` with its stdlib leaves (`size -A`): `.bss` 97,728 →
+    44,528 B on x86_64 ELF and 97,472 → 44,320 B on aarch64. The tables' bytes move to `.rodata`, which the
+    compiler's `large static data` advisory (past 131,072 B) does not count. The compiler stores identical literals
+    once, so kimiya's copy, pramana's and every other vendor's copy of a table share one stored copy in a program.
+    Checked: a program that includes `dist/pramana.cyr` and kimiya 2.0.2's `src/mathx_data.cyr` resolves each of
+    pramana's eight names to kimiya's address. The `[lib.ai]` consumer with `lib/sandhi.cyr`: 215,408 → 162,208 B,
+    still past the advisory, which sandhi's stdlib leaves (about 127 KB) fill alone (ledger §10).
+  - `scripts/golden/validate.py` reads the exp table from the literal (its model of the exp core). It reads the same
+    2,048 words as 2.0.1's parser did, and `validate.py --write-cr` writes the same overlays (`gen.py --digests`).
+- **The conversion ledger** (port plan §10). Ten of its requests were resolved upstream after 2.0.1 and archived, and
+  `upstream_ledger.py --check` failed on their old paths: ganita 1.3.0 (L1, L4, L8), bayan 1.11.2 (L10's bayan
+  request, L11's three, and two filed with no stand-in) and sandhi 1.14.0 (the `Host` header). The ledger names their
+  archived paths and resolutions. Every row stays open: the cyrius 6.7.18 stdlib that pramana is pinned to carries
+  ganita 1.2.15 and bayan 1.11.1, so the stand-ins convert at the toolchain update, with their parity rows re-run.
+
+### Fixed
+- **A signaling NaN argument gives a quiet NaN** (crmath, mathx). kimiya 2.0.2's NaN branches return `x + x`, or
+  `x + y` for pow and atan2: the NaN quieted, with its sign and payload kept, as glibc 2.44 gives it, so as 1.3.0's
+  `f64::exp` and the rest do. pramana's own log1p and tan (`src/crmath_ext.cyr`) returned the argument itself, so
+  `f64::ln_1p` and `f64::tan` passed a signaling NaN through. They now return `x + x` too. log2 is on kimiya's ln
+  ladder and atan on its atan2, so both follow.
+  - **The extension functions quiet it, every entry point:** `_pmn_cr_log1p`, `_pmn_cr_tan` and `_pmn_cr_log2`, each
+    with its `_fast` (the quieted NaN, flagged 1) and `_acc` paths. Their only NaN branches are
+    `_pmn_log1p_special` and `_pmn_tan_special`, now `x + x`, and kimiya's `_pmn_km_ln_special`, which log2 calls. No
+    other branch in `src/crmath_ext.cyr` returns a NaN argument, and none of it reads a table with `&` any more.
+  - `powf(sNaN, ±0)` and `powf(+1, sNaN)` are a quiet NaN, where 2.0.1 gave 1. C99 Annex F and IEEE 754-2019 §9.2.1
+    give 1 for a quiet NaN only, and so do glibc and 1.3.0. This closes the roadmap's "`pow` on a signaling NaN" item
+    by matching 1.3.0. `powf(qNaN, +0)` and `powf(+1, qNaN)` are still 1.
+  - With two NaN operands, which one `x + y` keeps is the hardware's choice, as in glibc. `atan2` of two quiet NaNs now
+    returns its second argument's NaN where 2.0.1 returned the first's, on every target. With one quiet and one
+    signaling operand, x86 keeps the first operand and aarch64 the first signaling one. Those inputs alone now give
+    different bits on the two targets, as glibc's pow and atan2 do. The decision is on the roadmap.
+  - Unchanged: `f64::cbrt` is the stdlib's `ganita_f64_cbrt`, which still returns a signaling NaN as it is (roadmap).
+    `min`, `max`, `powi` and the library's own `is_nan` returns keep 1.3.0's semantics.
+  - Over a seeded probe of about 11.4 million calls a target to the 31 vendored and own entry points, 2.0.1 returned
+    2,257 signaling NaNs and 2.0.2 returns 55, all from cbrt. Over every call whose inputs hold no signaling NaN, the
+    results are 2.0.1's bit for bit for 30 of the 31 on each of the three targets, and atan2's differ only where both
+    arguments are NaN.
+  - The golden corpus holds no signaling NaN outside two `is_nan` and `is_finite` rows, and no row expects one back.
+    No local workaround existed to retire.
+
+### Added
+- `tests/mathx.tcyr`, "2.0.2: a signaling NaN argument gives a quiet NaN": exp, exp_m1, ln, ln_1p, log2, sin, cos,
+  tan, atan and powf, each compared bit for bit on a positive and a negative signaling NaN with payloads, and on
+  powf's two rules; and a quiet NaN's bits kept by ln_1p and tan, and powf's rules for a quiet NaN. 14 checks.
+- `tests/mathx.tcyr`, "2.0.2: pramana's own log1p, tan and log2 entries quiet a signaling NaN": all nine entry points
+  the copiers call by name (`_pmn_cr_log1p`, `_pmn_cr_tan` and `_pmn_cr_log2`, each with `_fast` and `_acc`). Each is
+  compared bit for bit, so sign, payload and quiet bit together, on five signaling NaNs (the least and greatest
+  payloads, both signs) and four quiet ones, and each `_fast` flag must be 1. 9 checks; 56 in the file.
+- Mutation-checked: on 2.0.1's code the 21 checks that a signaling NaN reaches fail, and the two quiet-NaN checks
+  pass. Reverting only pramana's two branches fails exactly ln_1p, tan and their six entry checks. Both groups pass on
+  x86_64 ELF, PE and aarch64.
+
+### Performance
+- No change. `tests/crmath.bcyr`, the 2.0.1 tag's tree and this one interleaved, three rounds each, pinned to one core
+  of a shared host (load average 6.7–7.0). Medians in ns a call, 2.0.1 → 2.0.2: exp 54 → 54, ln 62 → 62, exp_m1
+  58 → 57, powf 148 → 148, sin 104 → 102, cos 99 → 98, atan 135 → 132, ln_1p 108 → 105 (58 → 56 near 0), tan
+  217 → 210, log2 121 → 115. That is within the noise: 2.0.1's slowest rounds ran 50–60% over its medians. Every
+  result line the benches print (208 sums and digests) is 2.0.1's.
+
+### For the vendors of pramana's source
+pramana 2.0.2 is the tag to copy from. What changed for each:
+- **sangha** (`scripts/vendor_crmath.py`, which copies `src/crmath_data.cyr`, `src/crmath.cyr` and
+  `src/crmath_ext.cyr` from pramana's tag):
+  1. its `items(texts[DATA], "var")` over pramana's data file must take the consts too:
+     `{**items(texts[DATA], "var"), **items(texts[DATA], "const")}`. Without it the closure stops at the first table:
+     "… reads _PMN_KM_CR_…, which pramana 2.0.2 doesn't define";
+  2. its check for generated lines over 120 characters must skip a line that holds `#skip-lint`. Each table is one
+     line, up to 65,577 characters, and lint exempts it by that marker;
+  3. its `scripts/oracle/crmath_tables.py` matches only `^var` items (the tables as `{…}` arrays). It must read each
+     table from its literal's `\xHH` bytes, little-endian 64-bit words, and count the consts among the declared
+     names;
+  4. the rename `_PMN_KM_` → `_SNG_KM_` keeps the line's length, and the literal must stay byte for byte, so its
+     copy shares the stored bytes with every other;
+  5. `_sng_log1p_td` comes back without `&`, and the copied log1p quiets a signaling NaN.
+- **The copiers of `src/crmath_ext.cyr`**, all at pramana's tag 2.0.1 today. Its `_pmn_log1p_td` reads
+  `&_PMN_KM_CR_LN_ACC`, which stops compiling against kimiya 2.0.2's consts. Each moves its pramana tag to 2.0.2. Every
+  name and signature is unchanged; the copied text differs only in the six reads without `&`, the two NaN branches
+  (`x + x`) and comments. A test of a copy that expects a signaling NaN back unchanged must expect it quieted.
+  - **jivanu**, `scripts/vendor_mathx.py`: `PRAMANA_TAG = "2.0.2"`. Its `LOG1P` list (the six log1p functions) comes
+    back with `_jvn_pmn_log1p_td` reading its table without `&` and `_jvn_pmn_log1p_special` quieting.
+  - **jantu**, `scripts/vendor_crmath.py`: `PRAMANA_TAG = "2.0.2"`. Its `PMN_ROOTS` (`_pmn_cr_log1p` with `_fast` and
+    `_acc`, and `_pmn_log1p_td`) and their closure come back the same way, `_jnt_pmn_log1p_td` without `&`.
+  - **bodh**, `scripts/vendor_crmath.py`: `PRAMANA = ("pramana", "2.0.2")`. Its `P_FNS` (log1p's six functions and
+    log2's four) come back with `_bdh_log1p_td` without `&`. Its log2 quiets through kimiya's ln ladder, which bodh
+    takes from kimiya 2.0.2. `_bdh_expm1_td` is not pramana's, so its `&` reads stay bodh's to drop.
+  - **sangha**: the five steps above.
+  - **ganita's correctly rounded tier**, `scripts/vendor_crmath.py`: its pramana source moves to `("pramana",
+    "2.0.2", …)`. It takes log1p, tan and log2, and its parser reads `src/crmath_data.cyr`'s consts already.
+- **bhava** takes kimiya's set from pramana only through sangha. Once sangha re-vendors, its copies of pramana's eight
+  tables share their bytes with every other copy in bhava's binary and add nothing to its static data.
+
 ## [2.0.1] - 2026-11-17
 
 The P(-1) bug audit and hardening sweep after the port. Seven parallel reviews read `src/` against
