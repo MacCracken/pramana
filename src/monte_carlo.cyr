@@ -15,8 +15,6 @@
 # as Rust's derive does. Every value is 1.3.0's in its operation order, on the correctly rounded ln, cos and exp (ADR
 # 009).
 
-include "src/rng.cyr"   # the PmnRng trait, for `cyrius lint`'s compile of this file alone (CLAUDE.md)
-
 # Rust's `&mut dyn Rng` for Gibbs' conditionals: a dyn is two words and can't be pointed to, so the conditional gets
 # the address of a record that holds it (probe P3).
 struct PmnRngRef {
@@ -179,7 +177,7 @@ fn PmnMcmcResult_clone(out: *PmnMcmcResult, src: *PmnMcmcResult): i64 {
     var tmp: PmnMcmcResult;
     var e = _pmn_mcmc_alloc(&tmp, src.rows, cells);
     if (e != PMN_ERR_NONE) { return e; }
-    _pmn_copy_words(tmp.buf, src.buf, src.rows + 1 + cells);
+    memcpy(tmp.buf, src.buf, (src.rows + 1 + cells) * 8);
     out.buf = tmp.buf;
     out.rows = tmp.rows;
     out.offs = tmp.offs;
@@ -358,7 +356,7 @@ fn _pmn_chain_buffers(out: *PmnMcmcResult, n_samples, burn_in, dim): (i64, i64) 
 fn _pmn_mh_density(log_target, ctx, xs, dim): f64 {
     var v: f64 = callptr(log_target, ctx, xs, dim);
     if (v != v) {
-        var ninf: f64 = _PMN_F64_NEG_INFINITY;
+        var ninf: f64 = F64_NEG_INFINITY;
         return ninf;
     }
     return v;
@@ -388,9 +386,9 @@ fn pmn_metropolis_hastings<R: PmnRng>(out: *PmnMcmcResult, log_target, ctx, init
     }
     var cur = s;
     var prop = s + dim * 8;
-    _pmn_copy_words(cur, initial, dim);
+    memcpy(cur, initial, dim * 8);
     var lc: f64 = _pmn_mh_density(log_target, ctx, cur, dim);
-    var ninf: f64 = _PMN_F64_NEG_INFINITY;
+    var ninf: f64 = F64_NEG_INFINITY;
     var accepted = 0;
     for (var step = 0; step < total; step = step + 1) {
         for (var k = 0; k < dim; k = k + 1) {
@@ -404,7 +402,7 @@ fn pmn_metropolis_hastings<R: PmnRng>(out: *PmnMcmcResult, log_target, ctx, init
         var la: f64 = 0.0;
         if (lc == ninf) {
             la = ninf;
-            if (lp > ninf) { la = _PMN_F64_INFINITY; }
+            if (lp > ninf) { la = F64_INFINITY; }
         } else {
             la = lp - lc;
         }
@@ -417,11 +415,11 @@ fn pmn_metropolis_hastings<R: PmnRng>(out: *PmnMcmcResult, log_target, ctx, init
             if (r < ea) { accept = 1; }
         }
         if (accept == 1) {
-            _pmn_copy_words(cur, prop, dim);
+            memcpy(cur, prop, dim * 8);
             lc = lp;
             accepted = accepted + 1;
         }
-        if (step >= burn_in) { _pmn_copy_words(res.data + (step - burn_in) * dim * 8, cur, dim); }
+        if (step >= burn_in) { memcpy(res.data + (step - burn_in) * dim * 8, cur, dim * 8); }
     }
     _pmn_scratch_give(s, slot);
     var fa: f64 = f64_from(accepted);
@@ -448,7 +446,7 @@ fn _pmn_gibbs_run(rng: dyn PmnRng, conds, state, dim, total, burn_in, data): i64
             var v: f64 = callptr(fp, cx, state, dim, &rr);
             store64(state + j * 8, v);
         }
-        if (step >= burn_in) { _pmn_copy_words(data + (step - burn_in) * dim * 8, state, dim); }
+        if (step >= burn_in) { memcpy(data + (step - burn_in) * dim * 8, state, dim * 8); }
     }
     return 0;
 }
@@ -477,7 +475,7 @@ fn pmn_gibbs_sampling<R: PmnRng>(out: *PmnMcmcResult, conds, dim, initial, n_ini
         PmnMcmcResult_drop(&res);
         return PMN_ERR_OUT_OF_MEMORY;
     }
-    _pmn_copy_words(s, initial, dim);
+    memcpy(s, initial, dim * 8);
     _pmn_gibbs_run(rng, conds, s, dim, total, burn_in, res.data);
     _pmn_scratch_give(s, slot);
     out.buf = res.buf;

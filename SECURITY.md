@@ -50,5 +50,6 @@ should be reported to the respective upstream projects, and flagged here if they
   is a value-form `Result` with a code
 - No network I/O in the core library (the `ai` client stays outside the core bundle)
 - Decoding a validated type re-runs its constructor
-- Results are identical on every target (x86_64 ELF, x86_64 PE, aarch64)
+- Results are identical on every target (x86_64 ELF, x86_64 PE, aarch64), but for the sign of a NaN that the arithmetic
+  makes
 - `PmnSimpleRng` is NOT cryptographically secure — documented clearly

@@ -1,7 +1,8 @@
 # ai_sandhi.tcyr — src/ai_sandhi.cyr (M7 part b): sandhi's POST, the transport a HooshClient makes, as a consumer of
-# the `[lib.ai]` profile builds it (sandhi named here, D8, probe P8). sandhi's own static data is 127,168 bytes, just
-# under the compiler's 128 KiB advisory, so this test carries sandhi and the transport alone (and the scratch pool the
-# transport's arena comes from); StatQuery over a transport is tests/ai.tcyr's, and the parity rows'.
+# the `[lib.ai]` profile builds it (sandhi named here, D8, probe P8). `cyrius test` keeps the globals no code reaches
+# unless CYRIUS_DCE is set, and sandhi's and the library's together are 151,424 bytes, past the compiler's 128 KiB
+# advisory, so this test carries sandhi and the transport alone (and the scratch pool the transport's arena comes from);
+# StatQuery over a transport is tests/ai.tcyr's, and the parity rows'.
 
 include "lib/sandhi.cyr"
 include "src/error.cyr"
@@ -148,10 +149,8 @@ fn main() {
     }
     assert(answered == 1, "20 more exchanges, each answered");
     assert_eq(_fl_arena_pos - f1, 0, "the freelist's arena where it was: every body freed, every arena given back");
-    # The test's own URL is 64 bytes an exchange. sandhi still builds the Host header of a non-default port on the
-    # default heap, about 424 bytes (sandhi:docs/development/issues/2026-11-17-arena-post-still-allocates-host-header-
-    # on-the-default-heap.md): the bound is 512 for that, against more than 256 KiB before 2.0.1.
-    assert(alloc_used() - h1 <= 20 * (64 + 512), "the bump heap: the test's URLs and sandhi's Host header alone");
+    # sandhi built the Host header of a non-default port on the default heap until 1.14.0, about 424 bytes an exchange.
+    assert_eq(alloc_used() - h1, 20 * 64, "the bump heap: this test's own URLs, 64 bytes each, and nothing else");
     assert_eq(_pmn_scratch_claimed(), 0, "no pool slot left claimed");
     return assert_summary();
 }

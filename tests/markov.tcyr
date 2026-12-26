@@ -56,7 +56,7 @@ fn example_hmm(h: *PmnHiddenMarkovModel): i64 {
 fn ll_of(h: *PmnHiddenMarkovModel, obs, t): f64 {
     var tg, v = h.forward_log_likelihood(obs, t);
     if (tg == Err) {
-        var bad: f64 = _PMN_F64_NAN;
+        var bad: f64 = F64_NAN;
         return bad;
     }
     var r: f64 = v;
@@ -150,7 +150,7 @@ fn main() {
     PmnMarkovChain_drop(&c);
 
     test_group("1.3.0's hardening tests (NaN, an out-of-range state, the rounding fallback, periodic chains)");
-    put(&m, 0, _PMN_F64_NAN);
+    put(&m, 0, F64_NAN);
     put(&m, 1, 1.0);
     put(&m, 2, 0.5);
     put(&m, 3, 0.5);
@@ -344,7 +344,7 @@ fn main() {
     store64(obs, 0);
     store64(obs + 8, 1);
     var lli: f64 = ll_of(&hi, obs, 2);
-    assert(lli == _PMN_F64_NEG_INFINITY, "symbol 1 is impossible: −∞");
+    assert(lli == F64_NEG_INFINITY, "symbol 1 is impossible: −∞");
     var hj: PmnHiddenMarkovModel;
     assert_eq(hi.baum_welch(obs, 2, 3, &hj), PMN_ERR_COMPUTATION_ERROR, "and Baum–Welch refuses it");
     assert_eq(hi.baum_welch(obs, 2, 0, &hj), PMN_ERR_INVALID_PARAMETER, "max_iter 0");
@@ -358,7 +358,7 @@ fn main() {
     assert_eq(_pmn_scratch_claimed(), 0, "no pool slot left claimed");
     PmnHiddenMarkovModel_drop(&hi);
     var nn[32];
-    put(&nn, 0, _PMN_F64_NAN);
+    put(&nn, 0, F64_NAN);
     put(&nn, 1, 1.0);
     put(&nn, 2, 0.5);
     put(&nn, 3, 0.5);

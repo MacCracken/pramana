@@ -2,10 +2,9 @@
 
     python3 -I -B scripts/crverify/consts.py .            # exit 1 when a literal differs from its definition
 
-Each constant is a triple-double written as three bit patterns, H = RN(c), M = RN(c − H), L = RN(c − H − M), or a
-double-double, H and L = RN(c − H), or one double, RN(c), from Python's decimal at 90 digits. The files hold them as
-typed globals named <name>_H, <name>_M, <name>_L, or <name> for one double, so no digit is typed by hand without this
-check. Stdlib only.
+Each constant is a double-double written as two bit patterns, H = RN(c) and L = RN(c − H), or one double, RN(c), from
+Python's decimal at 90 digits. The files hold them as typed globals named <name>_H and <name>_L, or <name> for one
+double, so no digit is typed by hand without this check. Stdlib only.
 """
 
 import math
@@ -21,13 +20,6 @@ def bits(v: float) -> str:
     return "%016X" % struct.unpack("<Q", struct.pack("<d", v))[0]
 
 
-def triple(c: Decimal) -> list:
-    h = float(c)
-    m = float(c - Decimal(h))
-    low = float(c - Decimal(h) - Decimal(m))
-    return [bits(h), bits(m), bits(low)]
-
-
 def double(c: Decimal) -> list:
     h = float(c)
     return [bits(h), bits(float(c - Decimal(h)))]
@@ -38,8 +30,6 @@ def single(c: Decimal) -> list:
 
 
 CONSTANTS = {  # name: (file, parts, words)
-    # 1/ln 2, for log2 = E + ln(m)·(1/ln 2)
-    "_PMN_CR_INVLN2": ("src/crmath_ext.cyr", "HML", triple(Decimal(1) / Decimal(2).ln())),
     # 1/√2, for Φ's argument −z/√2 as a double-double (M2 part b2)
     "_PMN_CM_RS2": ("src/crerf.cyr", "HL", double(Decimal(1) / Decimal(2).sqrt())),
     # ln 2π as the port computes it: the correctly rounded ln of the double 2π, 2·RN(π), as Rust's `(2.0 * PI).ln()`

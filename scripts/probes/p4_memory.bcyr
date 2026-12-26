@@ -841,7 +841,8 @@ fn soak_mvn(): i64 {
     fl_give(mean);
     fl_give(cov);
     fl_give(x);
-    # d = 32: a 8,448-byte block, above the freelist's 4 KB classes, so each cycle maps and unmaps.
+    # d = 32: an 8,448-byte block, above the freelist's 4 KB classes. Each cycle mapped and unmapped it when this was
+    # measured; since cyrius 6.7.22 the freelist keeps a freed block of up to 256 KB.
     d = 32;
     mean = fl_take(d * 8);
     cov = fl_take(d * d * 8);
@@ -860,7 +861,7 @@ fn soak_mvn(): i64 {
     }
     var t3, v3 = PmnMvn_new(&m, mean, cov, d);
     PmnMvn_drop(&m);
-    b = bench_new("10^3 × PmnMvn_new + _drop, d = 32 (8,448-byte block: mmap + munmap)");
+    b = bench_new("10^3 × PmnMvn_new + _drop, d = 32 (8,448-byte block)");
     snap();
     bench_batch_start(b);
     i = 0;
@@ -902,7 +903,7 @@ fn soak_mh(): i64 {
     PmnMcmc_drop(&res);
     var acc = 0;
     var sum: f64 = 0.0;
-    var b = bench_new("100 × p4_mh(10^4 samples, d = 2) + _drop: 10^6 samples (160 KB result: mmap + munmap)");
+    var b = bench_new("100 × p4_mh(10^4 samples, d = 2) + _drop: 10^6 samples (160 KB result)");
     snap();
     bench_batch_start(b);
     var c = 0;

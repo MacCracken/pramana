@@ -31,6 +31,74 @@ fn err_is(t, v, code): i64 {
     return 0;
 }
 
+# `<` as the stdlib's stable sort takes it (−0 and +0 a tie): the comparator sort is these tests' stable order.
+fn by_value(ctx, a, b): i64 {
+    var x: f64 = a;
+    var y: f64 = b;
+    if (x < y) { return 0 - 1; }
+    return 0;
+}
+
+# The mode of a[0, n) by its definition: each element's count, over the whole of a, the first of the largest.
+fn slow_mode(a, n): i64 {
+    var best = 0;
+    var most = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        var c = 0;
+        for (var j = 0; j < n; j = j + 1) {
+            if (load64(a + i * 8) == load64(a + j * 8)) { c = c + 1; }
+        }
+        if (c > most) {
+            most = c;
+            best = load64(a + i * 8);
+        }
+    }
+    return best;
+}
+
+# Fills a[0, n) with 1 to n, so that the selection takes two values off the front at each partition and none off the end
+# until its budget is spent: the least two of what is left lie at its first place and its middle one, the pivot is the
+# greater, and the one swap of the partition moves the second place's value to the middle. at (n words) is scratch:
+# the place in a of the value that is at each place by then.
+fn front_loaded(a, n, at): i64 {
+    for (var i = 0; i < n; i = i + 1) { store64(at + i * 8, i); }
+    var lo = 0;
+    while (lo + 2 < n) {
+        var mid = lo + (n - 1 - lo) / 2;
+        put(a, load64(at + lo * 8), f64_from(lo + 1));
+        put(a, load64(at + mid * 8), f64_from(lo + 2));
+        store64(at + mid * 8, load64(at + (lo + 1) * 8));
+        lo = lo + 2;
+    }
+    while (lo < n) {
+        put(a, load64(at + lo * 8), f64_from(lo + 1));
+        lo = lo + 1;
+    }
+    return 0;
+}
+
+# The bytes of the pool's largest slot.
+fn largest_slot(): i64 {
+    var most = 0;
+    for (var i = 0; i < _PMN_POOL_SLOTS; i = i + 1) {
+        if (_pmn_pool_cap[i] > most) { most = _pmn_pool_cap[i]; }
+    }
+    return most;
+}
+
+# Fills the pool's slots with 0x5A from byte `used` on (fill = 1), or counts the bytes there that no longer hold it.
+fn past(used, fill): i64 {
+    var other = 0;
+    for (var i = 0; i < _PMN_POOL_SLOTS; i = i + 1) {
+        var p = _pmn_pool_ptr[i];
+        for (var b = used; b < _pmn_pool_cap[i]; b = b + 1) {
+            if (fill == 1) { store8(p + b, 0x5A); }
+            if (load8(p + b) != 0x5A) { other = other + 1; }
+        }
+    }
+    return other;
+}
+
 # Runs src/descriptive.cyr's tests; returns the number that failed, the exit status.
 fn main() {
     alloc_init();
@@ -106,7 +174,7 @@ fn main() {
         put(a, j3, w2 - 3.0);
     }
     memcpy(s, a, 101 * 8);
-    _pmn_sort_f64(s, 101, tmp);
+    sort_stable_words(s, 101, tmp, &by_value, 0);
     t, v = pmn_median(a, 101);
     assert(bits(ok(t, v)) == load64(s + 50 * 8), "median = sorted[50]");
     var ps[64];
@@ -138,7 +206,7 @@ fn main() {
     }
     assert(sel_ok == 1, "percentile(p) within 1e-12 of the sorted reference at 1.3.0's eight p (n = 101)");
     memcpy(s, a, 100 * 8);
-    _pmn_sort_f64(s, 100, tmp);
+    sort_stable_words(s, 100, tmp, &by_value, 0);
     t, v = pmn_median(a, 100);
     var m49: f64 = load64(s + 49 * 8);
     var m50: f64 = load64(s + 50 * 8);
@@ -197,11 +265,13 @@ fn main() {
     t, v = pmn_min(a, 5);
     assert(bits(ok(t, v)) == bits(-0.0), "min keeps the later of equal operands, as Rust's reduce(f64::min)");
 
-    test_group("selection against a full stable sort: long, sorted, reversed, organ-pipe, constant, tie-heavy");
+    test_group("selection against a full stable sort: sorted, reversed, organ-pipe, constant, ties, two worst cases");
     var g: PmnSimpleRng;
     PmnSimpleRng_new(&g, 12345);
     var sel_all = 1;
-    for (var shape = 0; shape < 6; shape = shape + 1) {
+    var srt_all = 1;
+    var s2 = alloc(4096 * 8);
+    for (var shape = 0; shape < 8; shape = shape + 1) {
         var n = 1000 + shape;
         for (var k = 0; k < n; k = k + 1) {
             var u: f64 = g.next_f64();
@@ -215,15 +285,22 @@ fn main() {
             if (shape == 4) { x = 2.0; }
             if (shape == 5) {
                 var u3: f64 = u * 3.0;
-                var b: f64 = f64_from(_pmn_sat_usize(u3));
+                var b: f64 = f64_from(f64_to_u64_sat(u3));
                 x = b - 1.0;
                 if (k % 7 == 0) { x = -0.0; }
                 if (k % 11 == 0) { x = 0.0; }
             }
+            # The least value, then the rest descending: each partition takes two values off, so the selection spends
+            # its budget and sorts what is left.
+            if (shape == 6 && k > 0) { x = f64_from(n - k); }
+            if (shape == 6 && k == 0) { x = 0.0; }
             put(a, k, x);
         }
+        if (shape == 7) { front_loaded(a, n, tmp); }
         memcpy(s, a, n * 8);
-        _pmn_sort_f64(s, n, tmp);
+        sort_stable_words(s, n, tmp, &by_value, 0);
+        _pmn_sort_stable(s2, a, n, tmp);
+        if (memeq(s, s2, n * 8) == 0) { srt_all = 0; }
         var o[24];
         for (var kk = 0; kk < n; kk = kk + 97) {
             if (_pmn_select_pair(a, n, kk, &o) != PMN_ERR_NONE) { sel_all = 0; }
@@ -232,7 +309,91 @@ fn main() {
         }
         if (_pmn_select_pair(a, n, n - 1, &o) != PMN_ERR_NONE || load64(&o + 16) != 0) { sel_all = 0; }
     }
-    assert(sel_all == 1, "the k-th and its successor equal the stable sort's, bit for bit, on 6 shapes");
+    assert(sel_all == 1, "the k-th and its successor equal the stable sort's, bit for bit, on 8 shapes");
+    assert(srt_all == 1, "the KS tests' sorted copy is that sort, bit for bit, zeros in input order");
+    front_loaded(a, 400, tmp);
+    t, v = pmn_median(a, 400);
+    assert(bits(ok(t, v)) == bits(200.5), "the median of 1 to 400 in the last shape's order is 200.5");
+
+    test_group("short slices of zeros, ones, twos and their negatives: the sort's zeros, and the mode, by definition");
+    var short_all = 1;
+    var mode_all = 1;
+    for (var round = 0; round < 3000; round = round + 1) {
+        var ns = 1 + round % 24;
+        for (var v1 = 0; v1 < ns; v1 = v1 + 1) {
+            var ub: f64 = g.next_f64();
+            var pick = f64_to(ub * 6.0);
+            var sv: f64 = 0.0;
+            if (pick == 1) { sv = -0.0; }
+            if (pick == 2) { sv = 1.0; }
+            if (pick == 3) { sv = -1.0; }
+            if (pick == 4) { sv = 2.0; }                     # one bit, under the sign: the nearest word to a zero's
+            if (pick == 5) { sv = -2.0; }
+            put(a, v1, sv);
+        }
+        memcpy(s, a, ns * 8);
+        sort_stable_words(s, ns, tmp, &by_value, 0);
+        store64(s2 + ns * 8, 0x5A5A5A5A5A5A5A5A);             # behind each buffer a word that is not the sort's
+        store64(tmp + ns * 8, 0xA5A5A5A5A5A5A5A5);
+        _pmn_sort_stable(s2, a, ns, tmp);
+        if (memeq(s, s2, ns * 8) == 0) { short_all = 0; }
+        if (load64(s2 + ns * 8) != 0x5A5A5A5A5A5A5A5A || load64(tmp + ns * 8) != 0xA5A5A5A5A5A5A5A5) { short_all = 0; }
+        t, v = pmn_mode(a, ns);
+        if (t == Err || v != slow_mode(a, ns)) { mode_all = 0; }
+    }
+    assert(short_all == 1, "3,000 of them sorted, bit for bit, and nothing written past them");
+    assert(mode_all == 1, "their modes, the first of the most frequent bit patterns");
+    # Behind its sorted copy the mode keeps the sort's scratch, where a negative element is a key: its bits but the sign
+    # flipped. The key of -4 + 2^-51 is -1's own bits, so a count that ran past the copy would find a -1 more.
+    var ny: f64 = 0xC00FFFFFFFFFFFFF;
+    put(a, 0, ny);
+    put(a, 1, -1.0);
+    t, v = pmn_mode(a, 2);
+    assert(t == Ok && v == bits(ny), "the mode of -4 + 2^-51 and -1 is the first");
+    put(a, 0, -1.0);
+    put(a, 1, ny);
+    put(a, 2, ny);
+    put(a, 3, -2.0);
+    put(a, 4, -2.0);
+    t, v = pmn_mode(a, 5);
+    assert(t == Ok && v == bits(ny), "of -1, that twice and -2 twice, that again");
+    # Both take 16 bytes of scratch for each value, from a slot that has more: what is behind them is another's.
+    var over = 0;
+    for (var nb = 1; nb <= 300; nb = nb + 1) {
+        for (var bi = 0; bi < nb; bi = bi + 1) { put(a, bi, f64_from((bi * 7919) % 101 - 50)); }
+        past(16 * nb, 1);
+        t, v = pmn_mode(a, nb);
+        t, v = pmn_median(a, nb);
+        if (t == Err) { over = over + 1; }
+        over = over + past(16 * nb, 0);
+    }
+    assert_eq(over, 0, "neither the mode nor the median writes past its claim");
+    # And data that ends where the memory does: a read past the last value would fault.
+    var edge = mmap_anon(8192);
+    assert(edge != 0 && cyr_mprotect(edge + 4096, 4096, PROT_NONE) == 0, "a page with nothing readable behind it");
+    var apart = 0;
+    for (var ne = 1; ne <= 512; ne = ne + 1) {
+        var at = edge + 4096 - 8 * ne;
+        for (var ei = 0; ei < ne; ei = ei + 1) { put(at, ei, f64_from((ei * 7919) % 101 - 50)); }
+        memcpy(a, at, 8 * ne);
+        t, v = pmn_mode(at, ne);
+        var t2, v2 = pmn_mode(a, ne);
+        if (t != Ok || v != v2) { apart = apart + 1; }
+        t, v = pmn_median(at, ne);
+        t2, v2 = pmn_median(a, ne);
+        if (t != Ok || v != v2) { apart = apart + 1; }
+        _pmn_sort_stable(s, at, ne, tmp);
+    }
+    assert_eq(apart, 0, "the mode, the median and the sort read their values and no more");
+    cyr_munmap(edge, 8192);
+    # The copy and the sort's scratch are n words each. A slot of the pool grows to twice its size or to the claim.
+    var nl = 50000;
+    var long = alloc(nl * 8);
+    for (var li = 0; li < nl; li = li + 1) { put(long, li, f64_from(li % 1000)); }
+    assert(2 * largest_slot() < 16 * nl, "no slot of the pool would grow to the mode's claim by itself");
+    t, v = pmn_mode(long, nl);
+    assert(t == Ok && v == bits(0.0), "the mode of 0 to 999, fifty times over");
+    assert(largest_slot() >= 16 * nl, "its claim had room for both");
     assert_eq(_pmn_scratch_claimed(), 0, "no pool slot left claimed");
 
     return assert_summary();

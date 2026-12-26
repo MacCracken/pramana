@@ -146,7 +146,7 @@ fn main() {
     var ninf: f64 = -inf;
     var en: f64 = _pmn_erf(nan);
     var cn: f64 = _pmn_erfc(nan);
-    assert(_pmn_is_nan(en) == 1 && _pmn_is_nan(cn) == 1, "erf(NaN) and erfc(NaN) are NaN");
+    assert(f64_is_nan(en) == 1 && f64_is_nan(cn) == 1, "erf(NaN) and erfc(NaN) are NaN");
     var ei1: f64 = _pmn_erf(inf);
     var ei2: f64 = _pmn_erf(ninf);
     var ci1: f64 = _pmn_erfc(inf);
@@ -228,7 +228,7 @@ fn main() {
     }
     assert(odd == 1, "erf(-x) = -erf(x) bit for bit, x from 1e-19 to 170");
     var cmax: f64 = _pmn_erfc(-40.0);
-    var mp: f64 = _PMN_F64_MIN_POSITIVE;
+    var mp: f64 = F64_MIN_POSITIVE;
     var want_cmax: f64 = 2.0 - mp;
     assert(bits(cmax) == bits(want_cmax) && cmax == 2.0, "erfc(-40) = 2");
     test_group("T1 (M2 part b1): erf and erfc correctly rounded, CORE-MATH's hard cases");
@@ -353,7 +353,7 @@ fn main() {
     var gin: f64 = _pmn_ln_gamma(inf);
     var gnin: f64 = _pmn_ln_gamma(ninf);
     var gnan: f64 = _pmn_ln_gamma(nan);
-    assert(bits(gin) == 0x7FF0000000000000 && bits(gnin) == 0x7FF0000000000000 && _pmn_is_nan(gnan) == 1,
+    assert(bits(gin) == 0x7FF0000000000000 && bits(gnin) == 0x7FF0000000000000 && f64_is_nan(gnan) == 1,
       "lnGamma(+inf) = lnGamma(-inf) = +inf, lnGamma(NaN) = NaN (1.3.0: NaN at +inf)");
     var gr1: f64 = _pmn_ln_gamma(1.0);
     var gr2: f64 = _pmn_ln_gamma(2.0);
@@ -495,7 +495,7 @@ fn main() {
     var ip2, iq2 = _pmn_gamma_inc(1.0, nan);
     var ip3, iq3 = _pmn_gamma_inc(-1.0, 1.0);
     var ip4, iq4 = _pmn_gamma_inc(inf, 5.0);
-    assert(_pmn_is_nan(ip1) == 1 && _pmn_is_nan(ip2) == 1 && _pmn_is_nan(ip3) == 1, "NaN for a NaN argument or a < 0");
+    assert(f64_is_nan(ip1) == 1 && f64_is_nan(ip2) == 1 && f64_is_nan(ip3) == 1, "NaN for a NaN argument or a < 0");
     assert(ip4 == 0.0 && iq4 == 1.0, "gamma_inc(inf, 5) = (0, 1)");
 
     test_group("the iteration budget (no golden row runs a loop out)");
@@ -516,7 +516,7 @@ fn main() {
     assert(ep1 == 0.0 && eq1 == 1.0 && ep2 == 0.0 && eq2 == 1.0, "x = -0 and x = -inf give (0, 1)");
     assert(ep3 == 1.0 && eq3 == 0.0, "x = inf gives (1, 0)");
     var ip5, iq5 = _pmn_gamma_inc(0.0, 1.0);
-    assert(_pmn_is_nan(ip5) == 1 && _pmn_is_nan(iq5) == 1, "a = 0 gives (NaN, NaN)");
+    assert(f64_is_nan(ip5) == 1 && f64_is_nan(iq5) == 1, "a = 0 gives (NaN, NaN)");
     var wr_ok = 1;
     var e1x: f64 = 0.1;
     for (var g2 = 0; g2 < 30; g2 = g2 + 1) {
@@ -623,19 +623,19 @@ fn main() {
     var vp1, vq1 = _pmn_beta_inc(nan, 1.0, 0.5, 0.5);
     var vp2, vq2 = _pmn_beta_inc(1.0, 0.0, 0.5, 0.5);
     var vi: f64 = _pmn_regularized_incomplete_beta(nan, 1.0, 1.0);
-    assert(_pmn_is_nan(vp1) == 1 && _pmn_is_nan(vp2) == 1 && _pmn_is_nan(vi) == 1, "NaN for a NaN or a shape of 0");
+    assert(f64_is_nan(vp1) == 1 && f64_is_nan(vp2) == 1 && f64_is_nan(vi) == 1, "NaN for a NaN or a shape of 0");
     var vlo: f64 = _pmn_regularized_incomplete_beta(-1.0, 2.0, 2.0);
     var vhi: f64 = _pmn_regularized_incomplete_beta(2.0, 2.0, 2.0);
     assert(vlo == 0.0 && vhi == 1.0, "I_-1 = 0 and I_2 = 1");
 
     test_group("beta_inc's edges, symmetry and wrapper");
     var yp, yq = _pmn_beta_inc(2.0, 3.0, 0.3, nan);
-    assert(_pmn_is_nan(yp) == 1 && _pmn_is_nan(yq) == 1, "a NaN y gives (NaN, NaN)");
+    assert(f64_is_nan(yp) == 1 && f64_is_nan(yq) == 1, "a NaN y gives (NaN, NaN)");
     var zp, zq = _pmn_beta_inc(2.0, 3.0, 0.3, 0.0);
     assert(zp == 1.0 && zq == 0.0, "y <= 0 gives (1, 0) whatever x is");
     var ip6, iq6 = _pmn_beta_inc(3.0, inf, 0.7, 0.3);
     var ip7, iq7 = _pmn_beta_inc(inf, 3.0, 0.3, 0.7);
-    assert(_pmn_is_nan(ip6) == 1 && _pmn_is_nan(iq6) == 1 && _pmn_is_nan(ip7) == 1 && _pmn_is_nan(iq7) == 1,
+    assert(f64_is_nan(ip6) == 1 && f64_is_nan(iq6) == 1 && f64_is_nan(ip7) == 1 && f64_is_nan(iq7) == 1,
       "an infinite shape gives (NaN, NaN), 1.3.0's value, before the loop (1.3.0 ran its budget on a NaN prefactor)");
     var sym_ok = 1;
     var wr2_ok = 1;

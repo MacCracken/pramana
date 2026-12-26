@@ -11,8 +11,6 @@
 # (Rabiner), the logarithms the correctly rounded ln (ADR 009), Viterbi's final argmax the last of equal maxima (Rust's
 # `max_by` on `total_cmp`). Observations are usize words: one at or past 2^63 reads negative and is out of range.
 
-include "src/rng.cyr"   # the PmnRng trait, for `cyrius lint`'s compile of this file alone (CLAUDE.md)
-
 # Rust's `validate_stochastic_row(row)`: PMN_ERR_INVALID_PARAMETER for a non-finite or negative entry, then for a sum
 # (from −0.0) more than 1e-6 from 1.
 #must_use
@@ -55,7 +53,7 @@ fn PmnMarkovChain_new(out: *PmnMarkovChain, tm, rows, cols, initial_state): i64 
     if (initial_state < 0 || initial_state >= n) { return PMN_ERR_INVALID_PARAMETER; }
     var blk = fl_alloc(n * n * 8);
     if (blk == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(blk, tm, n * n);
+    memcpy(blk, tm, n * n * 8);
     out.n = n;
     out.tm = blk;
     out.state = initial_state;
@@ -71,7 +69,7 @@ fn PmnMarkovChain_clone(out: *PmnMarkovChain, src: *PmnMarkovChain): i64 {
     var n = src.n;
     var blk = fl_alloc(n * n * 8);
     if (blk == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(blk, src.tm, n * n);
+    memcpy(blk, src.tm, n * n * 8);
     out.n = n;
     out.tm = blk;
     out.state = src.state;
@@ -175,7 +173,7 @@ impl PmnMarkovChain {
         var u: f64 = 1.0 / nf;
         for (var i = 0; i < n; i = i + 1) { store64(pi + i * 8, u); }
         var lazy = 0;
-        var prev: f64 = _PMN_F64_INFINITY;
+        var prev: f64 = F64_INFINITY;
         var stalled = 0;
         for (var it = 0; it < 10000; it = it + 1) {
             for (var z = 0; z < n; z = z + 1) { store64(nx + z * 8, 0.0); }
@@ -364,9 +362,9 @@ fn PmnHiddenMarkovModel_new(out: *PmnHiddenMarkovModel, ta, tr, tc, eb, er, ec, 
     var tmp: PmnHiddenMarkovModel;
     var e = _pmn_hmm_alloc(&tmp, n, m);
     if (e != PMN_ERR_NONE) { return e; }
-    _pmn_copy_words(tmp.ta, ta, n * n);
-    _pmn_copy_words(tmp.eb, eb, n * m);
-    _pmn_copy_words(tmp.ip, ip, n);
+    memcpy(tmp.ta, ta, n * n * 8);
+    memcpy(tmp.eb, eb, n * m * 8);
+    memcpy(tmp.ip, ip, n * 8);
     out.n = n;
     out.m = m;
     out.buf = tmp.buf;
@@ -385,7 +383,7 @@ fn PmnHiddenMarkovModel_clone(out: *PmnHiddenMarkovModel, src: *PmnHiddenMarkovM
     var tmp: PmnHiddenMarkovModel;
     var e = _pmn_hmm_alloc(&tmp, src.n, src.m);
     if (e != PMN_ERR_NONE) { return e; }
-    _pmn_copy_words(tmp.buf, src.buf, src.n * src.n + src.n * src.m + src.n);
+    memcpy(tmp.buf, src.buf, (src.n * src.n + src.n * src.m + src.n) * 8);
     out.n = tmp.n;
     out.m = tmp.m;
     out.buf = tmp.buf;
@@ -472,7 +470,7 @@ fn _pmn_safe_ln(p: f64): f64 {
         var r: f64 = _pmn_ln(p);
         return r;
     }
-    var ninf: f64 = _PMN_F64_NEG_INFINITY;
+    var ninf: f64 = F64_NEG_INFINITY;
     return ninf;
 }
 
@@ -548,7 +546,7 @@ impl PmnHiddenMarkovModel {
         }
         var ll: f64 = -0.0;
         if (zero == 1) {
-            ll = _PMN_F64_NEG_INFINITY;
+            ll = F64_NEG_INFINITY;
         } else {
             for (var k2 = 0; k2 < t; k2 = k2 + 1) {
                 var c2: f64 = load64(scales + k2 * 8);
@@ -603,7 +601,7 @@ impl PmnHiddenMarkovModel {
             for (var j = 0; j < n; j = j + 1) {
                 var bj: f64 = load64(self.eb + (j * m + ot) * 8);
                 var le: f64 = _pmn_safe_ln(bj);
-                var best: f64 = _PMN_F64_NEG_INFINITY;
+                var best: f64 = F64_NEG_INFINITY;
                 var bi = 0;
                 for (var i2 = 0; i2 < n; i2 = i2 + 1) {
                     var dv: f64 = load64(dp + i2 * 8);
@@ -618,13 +616,13 @@ impl PmnHiddenMarkovModel {
                 store64(dc + j * 8, dj);
                 store64(psi + (s2 * n + j) * 8, bi);
             }
-            _pmn_copy_words(dp, dc, n);
+            memcpy(dp, dc, n * 8);
         }
         var last = 0;
         for (var q = 1; q < n; q = q + 1) {
             var dq: f64 = load64(dp + q * 8);
             var dl: f64 = load64(dp + last * 8);
-            if (_pmn_total_cmp(dq, dl) >= 0) { last = q; }
+            if (f64_total_cmp(dq, dl) >= 0) { last = q; }
         }
         store64(out + (t - 1) * 8, last);
         var k = t - 2;
@@ -769,7 +767,7 @@ impl PmnHiddenMarkovModel {
                     }
                 }
             }
-            _pmn_copy_words(h.ip, g0, n);
+            memcpy(h.ip, g0, n * 8);
             for (var i6 = 0; i6 < n; i6 = i6 + 1) {
                 var hd: f64 = load64(gh + i6 * 8);
                 if (hd > 0.0) {

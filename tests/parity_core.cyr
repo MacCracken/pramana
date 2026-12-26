@@ -4,8 +4,8 @@
 # ADR 0011), kimiya's (kimiya ADR 0006) and tanmatra's: same format, same outcomes. The changes from pravash's:
 # - the correctly rounded rows are pramana's ADR 009;
 # - the second table (pravash's f64-key rows, `.d3.tsv`) is pramana's mapped rows, `<module>.map.tsv`, for the
-#   divergences ADR 007 accepts by name (ADR 009's downstream remapping at M2 part b, for one). No module has one
-#   yet, and a missing file loads nothing;
+#   divergences ADR 007 accepts by name. json has one, the documents it refuses and 1.3.0 reads; a missing file loads
+#   nothing;
 # - error names are `PMN_ERR_*`;
 # - two print lengths that didn't match their literals are fixed.
 #

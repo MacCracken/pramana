@@ -108,8 +108,8 @@ fn text_is(sb, want: cstring): i64 {
 # Runs the distributions' tests; returns the number that failed, the exit status.
 fn main() {
     alloc_init();
-    var nan: f64 = _PMN_F64_NAN;
-    var inf: f64 = _PMN_F64_INFINITY;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
     var n: PmnNormal;
     var g: PmnSimpleRng;
     var h: PmnSimpleRng;
@@ -261,6 +261,12 @@ fn main() {
     assert(dbg_is(sb, nan, "NaN") == 1 && dbg_is(sb, of_bits(0xFFF8000000000000), "NaN") == 1, "NaN, either sign");
     var ninf: f64 = -inf;
     assert(dbg_is(sb, inf, "inf") == 1 && dbg_is(sb, ninf, "-inf") == 1, "inf and -inf");
+    assert_eq(_pmn_dbg_f64(0, 0.1), PMN_ERR_INVALID_PARAMETER, "a null builder is the caller's error");
+    # A builder whose text says it is as long as text can be has no room for one more byte.
+    store64(sb + 8, 0x7FFFFFFFFFFFFF00);
+    var full = _pmn_dbg_f64(sb, 0.1);
+    store64(sb + 8, 0);
+    assert_eq(full, PMN_ERR_OUT_OF_MEMORY, "one that can't grow says so");
 
     test_group("1.3.0's uniform_pdf_and_cdf, exponential_mean_and_variance, bernoulli_pdf");
     var u: PmnUniform;
@@ -1392,7 +1398,7 @@ fn main() {
         var ssq: f64 = 0.0;
         for (var pj = 0; pj < 20000; pj = pj + 1) {
             var pd: f64 = po.sample(&g);
-            var pfr: f64 = _pmn_fract(pd);
+            var pfr: f64 = f64_fract_trunc(pd);
             if (pd < 0.0 || pfr != 0.0) { pm_ok = 0; }
             smean = smean + pd;
             ssq = ssq + pd * pd;
@@ -1565,7 +1571,7 @@ fn main() {
     assert_eq(PmnBinomial_new(&bmx, 0 - 1, 0.25), PMN_ERR_NONE, "Binomial(u64::MAX, 0.25)");
     PmnSimpleRng_new(&g, 77);
     var bsm: f64 = bmx.sample(&g);
-    var umx: f64 = _pmn_u64_to_f64(0 - 1);
+    var umx: f64 = f64_from_u64(0 - 1);
     var bfr: f64 = bsm / umx;
     assert(f64_abs(bfr - 0.25) < 0.000001, "u64::MAX trials: a draw within 1e-6 of a quarter, in O(log n)");
     assert_eq(PmnBinomial_new(&bnm, 10000, 0.3), PMN_ERR_NONE, "Binomial(1e4, 0.3)");
@@ -1575,7 +1581,7 @@ fn main() {
     var l_ok = 1;
     for (var li = 0; li < 20000; li = li + 1) {
         var ld: f64 = bnm.sample(&g);
-        var lfr: f64 = _pmn_fract(ld);
+        var lfr: f64 = f64_fract_trunc(ld);
         if (ld < 0.0 || ld > 10000.0 || lfr != 0.0) { l_ok = 0; }
         lsum = lsum + ld;
         lsq = lsq + ld * ld;

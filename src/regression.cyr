@@ -130,7 +130,7 @@ fn pmn_linear_regression(out: *PmnLinearModel, x, nx, y, ny): i64 {
 #must_use
 fn pmn_predict(model: *PmnLinearModel, x: f64): f64 {
     if (model == 0) {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var s: f64 = model.slope;
@@ -232,7 +232,7 @@ struct PmnPolynomialModel {
 fn _pmn_poly_fill(out: *PmnPolynomialModel, src, n, degree, r2: f64): i64 {
     var blk = fl_alloc(n * 8 + 8);
     if (blk == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(blk, src, n);
+    memcpy(blk, src, n * 8);
     out.n = n;
     out.coef = blk;
     out.degree = degree;
@@ -329,7 +329,7 @@ fn PmnPolynomialModel_drop(m: *PmnPolynomialModel): i64 {
 #must_use
 fn pmn_predict_poly(model: *PmnPolynomialModel, x: f64): f64 {
     if (model == 0 || model.coef == 0) {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var r: f64 = _pmn_eval_poly(model.coef, model.n, x);
@@ -465,7 +465,7 @@ struct PmnLogisticModel {
 fn _pmn_logit_fill(out: *PmnLogisticModel, src, n, iterations, converged): i64 {
     var blk = fl_alloc(n * 8 + 8);
     if (blk == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(blk, src, n);
+    memcpy(blk, src, n * 8);
     out.n = n;
     out.coef = blk;
     out.iterations = iterations;
@@ -630,7 +630,7 @@ fn pmn_logistic_regression(out: *PmnLogisticModel, rows, n, labels, nl, l2_reg: 
                 var nb: f64 = bv + dv2;
                 store64(beta + d2 * 8, nb);
                 var ad: f64 = f64_abs(dv2);
-                mc = _pmn_max(mc, ad);
+                mc = f64_max(mc, ad);
             }
             if (mc < tol) {
                 converged = 1;
@@ -648,7 +648,7 @@ fn pmn_logistic_regression(out: *PmnLogisticModel, rows, n, labels, nl, l2_reg: 
 # nf), the sum from −0.0; NaN for a model with no coefficients (or a dropped or null one).
 #must_use
 fn pmn_predict_logistic_proba(model: *PmnLogisticModel, features, nf): f64 {
-    var nan: f64 = _PMN_F64_NAN;
+    var nan: f64 = F64_NAN;
     if (model == 0 || model.coef == 0 || model.n == 0 || nf < 0 || (features == 0 && nf > 0)) { return nan; }
     var b0: f64 = load64(model.coef);
     var m = model.n - 1;

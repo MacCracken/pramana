@@ -258,8 +258,13 @@ fn main() {
     var v2 = alloc(256);
     var sb1 = str_builder_new();
     var sb2 = str_builder_new();
-    if (_pmn_json_w_reserve(sb1, 262144) != PMN_ERR_NONE) { return 1; }
-    if (_pmn_json_w_reserve(sb2, 262144) != PMN_ERR_NONE) { return 1; }
+    # Each builder grows once, to 256 KiB, past any text the passes write.
+    for (var g = 0; g < 32; g = g + 1) {
+        if (_pmn_json_w_bytes(sb1, buf, cap) != PMN_ERR_NONE) { return 1; }
+        if (_pmn_json_w_bytes(sb2, buf, cap) != PMN_ERR_NONE) { return 1; }
+    }
+    store64(sb1 + 8, 0);
+    store64(sb2 + 8, 0);
     var a0[8];
     fz_x = 88172645463325252;
     var dw = fz_pass(50, buf, cap, v1, v2, sb1, sb2, &a0);

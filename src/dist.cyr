@@ -9,11 +9,6 @@
 # amended after probe P2). Rust's values and operation order are the definition: every transcendental is the
 # correctly rounded one (ADR 009), and every special function the T1 one.
 
-# `cyrius lint` compiles a file alone, without the manifest, and a trait bound naming another module's trait doesn't
-# compile there: this file and src/dist_cont.cyr include the module whose trait they name. An include of a file
-# already included is skipped, and `cyrius distlib` leaves project includes out of the bundle.
-include "src/rng.cyr"
-
 trait PmnDistribution {
     # The probability density (or mass) at x.
     fn pdf(self, x: f64): f64;
@@ -61,8 +56,8 @@ fn _pmn_require_probability(v: f64): i64 {
 #must_use
 fn _pmn_standard_normal<R: PmnRng>(rng: *R): f64 {
     var d1: f64 = rng.next_f64();
-    var mp: f64 = _PMN_F64_MIN_POSITIVE;
-    var u1: f64 = _pmn_max(d1, mp);
+    var mp: f64 = F64_MIN_POSITIVE;
+    var u1: f64 = f64_max(d1, mp);
     var u2: f64 = rng.next_f64();
     var l: f64 = _pmn_ln(u1);
     var a: f64 = -2.0 * l;
@@ -79,12 +74,12 @@ fn _pmn_standard_normal<R: PmnRng>(rng: *R): f64 {
 # ones to come. α is a constructor's, finite and positive: Rust's loop never ends on a NaN.
 #must_use
 fn _pmn_sample_gamma_standard<R: PmnRng>(alpha: f64, rng: *R): f64 {
-    var mp: f64 = _PMN_F64_MIN_POSITIVE;
+    var mp: f64 = F64_MIN_POSITIVE;
     var ea: f64 = alpha;
     var boost: f64 = 1.0;
     if (alpha < 1.0) {
         var d0: f64 = rng.next_f64();
-        var u0: f64 = _pmn_max(d0, mp);
+        var u0: f64 = f64_max(d0, mp);
         ea = alpha + 1.0;
         var ia: f64 = 1.0 / alpha;
         boost = _pmn_powf(u0, ia);
@@ -108,7 +103,7 @@ fn _pmn_sample_gamma_standard<R: PmnRng>(alpha: f64, rng: *R): f64 {
         var vv: f64 = v * v;
         v = vv * v;
         var du: f64 = rng.next_f64();
-        var u: f64 = _pmn_max(du, mp);
+        var u: f64 = f64_max(du, mp);
         # The squeeze, 1 − 0.0331·x⁴, as Rust multiplies it, left to right.
         var q: f64 = 0.0331 * x;
         q = q * x;

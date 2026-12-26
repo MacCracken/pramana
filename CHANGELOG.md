@@ -6,6 +6,112 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-24
+
+The toolchain moves from cyrius 6.7.18 to 6.7.24, whose stdlib (with ganita 1.5.1 and bayan 1.11.7) has what ten of
+pramana's sixteen stand-ins were waiting for. Their code is gone, about 3,500 lines of `src/`, and the library's own
+functions are called in its place. No public function changes. Every number the golden corpus holds comes out with
+2.0.2's bits. What changes: 267 of its rows, JSON documents that 1.3.0 reads and 2.0.2 refused, match now, and so do two
+kinds of NaN argument that the corpus doesn't have (**Fixed**). The measurements are in
+[`port-parity.md`](docs/development/port-parity.md) §15.
+
+A program that builds with pramana's bundle needs cyrius 6.7.23 or later (`f64_fma`, `lib/float_text.cyr`), and
+`cyrius deps` vendors two more stdlib leaves, `float_text` and `sort`. **Vendors of pramana's source:** read the last
+section of this entry before moving your tag.
+
+### Changed
+- **cyrius 6.7.24** (`cyrius.cyml`, `cyrius.lock`, `lib/`).
+- **The stand-ins are the libraries' own functions now** (ledger L1–L3 and L10–L16, port plan §10):
+  - exp, ln, exp_m1, ln_1p, powf, sin, cos, tan, atan and log2 are ganita's correctly rounded tier,
+    `ganita_f64_<f>_cr`, from the same sources as the copies they replace. `src/mathx.cyr` is the one place that calls
+    it;
+  - min, max, clamp, the trunc-based fract, `u64 as f64`, `as usize`, `total_cmp` and `is_nan` are the stdlib's, and so
+    are NaN, ±∞ and ε (`F64_NAN` and its like);
+  - the sorts are `lib/sort.cyr`'s. The order statistics keep Rust's values and the input order of ±0 (ADR 007 row 14);
+  - f64 text, serde_json's, `{:?}`'s, `{}`'s and `{:.4}`'s, is `lib/float_text.cyr`'s;
+  - JSON is bayan's tree, with its options that keep duplicate keys and out-of-range numbers, and no pass over the text
+    before it. Only a text that bayan refuses is looked at again, for strings that are not text. A document past 512 MiB
+    is no longer refused by its length, only when memory runs out or an array holds more than 2²⁸ elements;
+  - erf and erfc use the stdlib's `f64_fma`, where an exact fma was built from products and sums.
+- **What stays, and why** (ledger): the double-double ln and exp cores under the special functions (L8: ganita has them
+  in scope for later); 1.3.0's Cholesky pair, whose summation order ganita declined (L4); the JSON readers, whose
+  verdicts `#derive` doesn't give (L7). hisab 3.6.0's polynomial fit and eigensolver (L5, L6) and hoosh 2.13.2's client
+  bundle (L9) would move results or add features, so they are on the roadmap for 2.1.0.
+- **A `src/` file has no includes.** Seven named another module for `cyrius lint`, which resolves `[lib]` itself now.
+- **CI installs the toolchain from a downloaded script.** The setup action piped `curl` into `sh`, which runs half a
+  script when the connection drops. It downloads the installer whole, with retries, then runs it.
+- **CI's test step asks for the parity replay's summary line.** wine ends a program with status 0 when its server goes
+  away, so a PE replay that stopped halfway would pass.
+- **The LICENSE notice says version 3 only**, as the manifest always did.
+
+### Fixed
+- **A JSON document that 1.3.0 reads by skipping a member unread is read in two more cases** (ADR 007 rows 16 and 19).
+  2.0.2 refused the whole document when a member the type doesn't have, or MVN's cached factor, held a duplicate key or
+  a lone surrogate. Such a member is skipped now, as serde_json skips it, and a lone surrogate in a field that is read is
+  still refused: 267 golden rows go from an accepted refusal to a match, and none the other way. A document nested past
+  128 levels is still refused whole (114 rows).
+- **A repeated key keeps its last value**, as 1.3.0's `HashMap` and `Value` keep it, in a `QueryResult`'s `values` and in
+  an AI tool's arguments. 2.0.2 refused the document. `PmnQueryResult_new` still refuses two equal keys.
+- **`cbrt` of a signaling NaN is that NaN, quiet**, as in 1.3.0. It came back as it was; ganita quiets it now.
+- **`powf` of two NaNs is the base's, quiet, on every target.** On aarch64 a signaling exponent came back before a quiet
+  base, so the bits differed between targets.
+- **The parity replay's digests see a sign.** Their fold carried a word's top bit only upward, out of the word, so a sign
+  flipped in an even number of results left a digest as it was. A right shift follows each multiply now. 2.0.2's code
+  and this one were compared under the new fold: 19 of the 20 modules give the same digest over every result word, and
+  the twentieth, json, differs only by the documents now read. No golden value was re-recorded: `json.map.tsv`, the list
+  of accepted refusals, is the one corpus file whose sha256 moved.
+- **The docs promised the same bits on every target without an exception.** There is one, in 2.0.2 as well: a NaN that
+  the arithmetic makes (∞ − ∞, 0/0) has the hardware's sign, set on x86_64 and clear on aarch64. The README,
+  SECURITY.md, the migration guide and ADR 007 row 11 say so.
+
+### Added
+- Tests for what the conversions leave to pramana (`cyrius test` runs 2,149 checks, 2.0.2's 1,987):
+  - `tests/json.tcyr`: which strings are text, by Rust's rules, byte by byte and escape by escape, in a member that is
+    skipped and in one that is read; the text beside such a string, for each of the 65,536 code units, for the pairs at
+    the surrogates' edges and for 4,368 strings pieced together from escapes and bytes; what a `Value` refuses; the
+    nesting bound whatever bayan's default is; the tree's arena past its first size, and a builder that can't grow; what
+    a refused document leaves behind; a type of ten fields;
+  - `tests/ai.tcyr`: repeated keys, a name that is not text, the order of the values and of the summary's columns for
+    every three of fifteen names, the bounds of `{:.p}`, and what is written to a pool slot beyond a claim;
+  - `tests/mathx.tcyr`: nine NaNs, signaling and quiet, through all ten transcendentals, cbrt and both sides of powf,
+    and each function where it is exact;
+  - `tests/descriptive.tcyr`: the sort and the mode against their definitions on 3,000 short slices of zeros and ties,
+    the mode where the sort's scratch behind its copy looks like one more element, the selection on two inputs that
+    spend its budget of partitions, which no test reached (what is left to sort ends before the copy's end in one and
+    with it in the other), and that nothing is read past the data or written past the scratch.
+- `scripts/upstream_ledger.py --check` fails when a request that a closed row names doesn't exist, as it did for open
+  rows.
+
+### Performance
+2.0.2 on cyrius 6.7.18 against 2.0.3 on 6.7.24, the same benches interleaved and pinned to one core of a busy shared
+host, the least of two to five rounds each. Over the 169 rows the median is 0.70 of 2.0.2's time, most of it the
+compiler's: rows whose source did not change moved as much. Every result the benches print is unchanged. By the clock 19
+rows read slower, on a host whose load was climbing; counted in CPU cycles they take 0.62 to 0.84 of 2.0.2's
+([`benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md), its last section).
+- **erf and erfc** 1.19 → 0.26 µs a call and, for x ≥ 2.857, 4.85 → 0.85 µs; **Φ** 2.76 → 0.64 µs.
+- **ln Γ** 362 → 173 ns; **the incomplete gamma** 15.2 → 8.9 µs and **beta** 40.3 → 21.1 µs, for shapes up to 10.
+- **JSON:** 100 f64s read in 157 → 66 µs and written in 694 → 230 µs.
+- **`pmn_mode`** of 10,000 values 1.55 → 0.84 ms; **`pmn_ks_two_sample`** of 1,000 and 1,000, 458 → 246 µs.
+- **Binary size.** With `[build] dce`, the example programs go from 595,968–1,628,184 B to 70,960–210,264 B, and the
+  skeleton from 407,872 to 16,896 B: the compiler drops the constant data that no code reaches, too.
+
+### Removed
+- `src/crmath_ext.cyr`, `src/fmtf.cyr` and `scripts/vendor_fmtf.py`, with CI's step for the last.
+- About 150 internal functions and constants, none of them public.
+
+### For the vendors of pramana's source
+- **`src/crmath.cyr` and `src/crmath_data.cyr` are the double-double kernel only:** `_pmn_km_two_sum`, `_fast_two_sum`,
+  `_two_prod`, `_ro_sum`, `_rn3`, `_cr_pow2`, `_exp_core` and `_ln_core`, with two tables (32,768 B) and 17 scalars.
+  Every `_pmn_km_cr_*` function but `_pmn_km_cr_pow2` is gone, and so are `_pmn_cr_log1p`, `_pmn_cr_tan`,
+  `_pmn_cr_log2` and the accurate cores. A copier of those (ganita, sangha, jantu and jivanu have copied from 2.0.1 or
+  2.0.2) keeps its tag, or calls `ganita_f64_<f>_cr` from cyrius 6.7.19's stdlib or later.
+- **`src/crerf.cyr` calls `f64_fma`** (cyrius 6.7.23 or later) in place of `_pmn_cm_fma` and `_pmn_cm_fma_tiny`, and
+  `_pmn_exp` in Φ's helper. Its values are 2.0.2's. brahmanda (erfc) and khanij (erf, erfc) copy it at 2.0.2.
+- **`src/special.cyr`, `src/gammainc.cyr` and `src/dd.cyr`** call the stdlib's `f64_min`, `f64_max`, `f64_clamp` and
+  `f64_to_u64_sat` and read its `F64_NAN` and `F64_INFINITY` (cyrius 6.7.21 or later) where they used pramana's own.
+- **`src/json.cyr` has no pass over the text before bayan's, and `src/pool.cyr` no `_pmn_copy_words`** (the stdlib's
+  `memcpy` moves words since cyrius 6.7.19). bodh took parts of both from 2.0.1, and jantu parts of the first.
+
 ## [2.0.2] - 2026-12-08
 
 A patch that re-vendors kimiya 2.0.2's correctly rounded primitives, so that sangha 2.0.2, which copies kimiya's set

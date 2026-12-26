@@ -49,7 +49,7 @@ fn tr_doc(buf): i64 {
 
 # The uniform cdf on [0, 1], for the KS test.
 fn cdf_uniform(ctx, x: f64): f64 {
-    var r: f64 = _pmn_clamp(x, 0.0, 1.0);
+    var r: f64 = f64_clamp(x, 0.0, 1.0);
     return r;
 }
 
@@ -60,7 +60,7 @@ fn cdf_identity(ctx, x: f64): f64 {
 
 # A cdf that is NaN everywhere, which the KS test refuses.
 fn cdf_nan(ctx, x: f64): f64 {
-    var n: f64 = _PMN_F64_NAN;
+    var n: f64 = F64_NAN;
     return n;
 }
 
@@ -111,8 +111,8 @@ fn main() {
     assert_eq(pmn_t_test_one_sample(&tr, a, 3, 0.0, 0.0), PMN_ERR_INVALID_PARAMETER, "α = 0");
     assert_eq(pmn_t_test_one_sample(&tr, a, 3, 0.0, 1.0), PMN_ERR_INVALID_PARAMETER, "α = 1");
     assert_eq(pmn_t_test_one_sample(&tr, a, 3, 0.0, -0.1), PMN_ERR_INVALID_PARAMETER, "α = −0.1");
-    var nan: f64 = _PMN_F64_NAN;
-    var inf: f64 = _PMN_F64_INFINITY;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
     fill(a, 4, 1.0, 1.0);
     assert_eq(pmn_t_test_one_sample(&tr, a, 4, 0.0, nan), PMN_ERR_INVALID_PARAMETER, "α NaN (one-sample)");
     assert_eq(pmn_t_test_two_sample(&tr, a, 4, a, 4, nan), PMN_ERR_INVALID_PARAMETER, "α NaN (two-sample)");

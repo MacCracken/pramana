@@ -1,68 +1,28 @@
-# crerf.cyr — erf and erfc, correctly rounded: CORE-MATH's binary64 algorithms ported without FMA (M2 part b1; port
-# plan D3 = C, §3.4; ADR 009).
+# crerf.cyr — erf and erfc, correctly rounded: CORE-MATH's binary64 algorithms, ported in M2 part b1 (port plan D3 =
+# C, §3.4; ADR 009).
 #
 # CORE-MATH's src/binary64/erf/erf.c and erfc/erfc.c (Paul Zimmermann, MIT licence; the notice is in crerf_data.cyr,
 # with every table, which scripts/vendor_coremath.py generates from the sources), transcribed function for function by
-# probe P9 (§5 step 9e) and moved here unchanged but for names. Cyrius has no scalar FMA, so every
-# __builtin_fma(a, b, c) is `_pmn_cm_fma`: a·b = p + e exactly by Dekker's product (Veltkamp's split), then
-# RN(p + e + c) exactly by Boldo and Melquiond's round-to-odd sum (kimiya's, vendored in src/crmath.cyr). That is an
-# exact fma for every operand these functions reach except one: erf's tiny path ends with fma(l, 2^-106, y), whose
-# product can be subnormal, so `_pmn_cm_fma_tiny` rounds that sum once on the subnormal grid instead. a_mul's
-# fma(a, b, −a·b) is the same Dekker product, and both TwoSum forms compute the exact error, so those helpers are
-# kimiya's. Floating-point flags (fenv) and errno are not ported: Cyrius has neither, and Rust's erf sets neither.
+# probe P9 (§5 step 9e) and moved here unchanged but for names. __builtin_fma(a, b, c) is the stdlib's `f64_fma`, which
+# rounds once on every target, a subnormal sum included. a_mul's fma(a, b, −a·b) is Dekker's product, and both TwoSum
+# forms compute the exact error, so those helpers are kimiya's (src/crmath.cyr). Floating-point flags (fenv) and errno
+# are not ported: Cyrius has neither, and Rust's erf sets neither.
 #
 # P9 verified the port against CORE-MATH's own build (hardware FMA) bit for bit, on all of its worst cases and
 # 2.7 million more arguments, and against MPFR; scripts/crverify/ re-checks this copy (both functions and their
 # accurate paths) on three targets. The hex words below are bit patterns of the C literals each line's comment cites,
 # which `scripts/vendor_coremath.py --check` verifies against the sources.
 #
-# UPSTREAM(L8): ganita:docs/development/issues/2026-11-15-special-functions-scope-request.md
+# UPSTREAM(L8): ganita:docs/development/issues/archived/2026-11-15-special-functions-scope-request.md
 #   replace with ganita's correctly rounded erf and erfc if it takes them on; parity: every erf and erfc row
-# UPSTREAM(L12): cyrius:docs/development/issues/2026-11-15-no-scalar-fma.md
-#   `_pmn_cm_fma` is the exact fma; replace it with f64_fma (and keep `_pmn_cm_fma_tiny`'s subnormal rounding unless
-#   f64_fma rounds a subnormal sum once); the bits must not change
 
 # ── helpers ────────────────────────────────────────────────────────────────────────────────────────
-
-# fma(a, b, c), exactly: RN(a·b + c) with one rounding.
-#must_use
-fn _pmn_cm_fma(a: f64, b: f64, c: f64): f64 {
-    var p, e = _pmn_km_two_prod(a, b);
-    var r: f64 = _pmn_km_rn3(p, e, c);
-    return r;
-}
-
-# RN(y + l·2^-106) exactly, for erf's tiny path: Y = y·2^106, Y + l = sh + sl exactly; a normal result is sh·2^-106,
-# a subnormal one N·2^-1074 with N = RN(2^52 + (sh + sl)·2^968) − 2^52 (the grid of [2^52, 2^53) is 1).
-#must_use
-fn _pmn_cm_fma_tiny(l: f64, y: f64): f64 {
-    var s106: f64 = 0x4690000000000000;          # 0x1p106
-    var ys: f64 = y * s106;
-    var sh, sl = _pmn_km_two_sum(ys, l);
-    var ash: f64 = f64_abs(sh);
-    var lim: f64 = 0x06B0000000000000;           # 0x1p-916
-    if (ash >= lim) {
-        var d106: f64 = 0x3950000000000000;      # 0x1p-106
-        var r: f64 = sh * d106;
-        return r;
-    }
-    var m: f64 = 0x4330000000000000;             # 0x1p52
-    if (sh < 0.0) { m = -m; }
-    var up: f64 = 0x7C70000000000000;            # 0x1p968
-    var a: f64 = sh * up;
-    var b: f64 = sl * up;
-    var z: f64 = _pmn_km_rn3(m, a, b);
-    var n: f64 = z - m;
-    var tiny: f64 = _pmn_cm_bits(1);                 # 0x1p-1074
-    var r2: f64 = n * tiny;
-    return r2;
-}
 
 # s_mul: a·(bh + bl) as a double-double.
 #must_use
 fn _pmn_cm_s_mul(a: f64, bh: f64, bl: f64): (f64, f64) {
     var h, l = _pmn_km_two_prod(a, bh);
-    var l2: f64 = _pmn_cm_fma(a, bl, l);
+    var l2: f64 = f64_fma(a, bl, l);
     return (h, l2);
 }
 
@@ -70,8 +30,8 @@ fn _pmn_cm_s_mul(a: f64, bh: f64, bl: f64): (f64, f64) {
 #must_use
 fn _pmn_cm_d_mul(ah: f64, al: f64, bh: f64, bl: f64): (f64, f64) {
     var h, l = _pmn_km_two_prod(ah, bh);
-    var l2: f64 = _pmn_cm_fma(ah, bl, l);
-    var l3: f64 = _pmn_cm_fma(al, bh, l2);
+    var l2: f64 = f64_fma(ah, bl, l);
+    var l3: f64 = f64_fma(al, bh, l2);
     return (h, l3);
 }
 
@@ -127,22 +87,22 @@ fn _pmn_cm_erf_fast(z0: f64): (f64, f64, f64) {
         var t = &_PMN_CM_FAST_C0;
         var z2h, z2l = _pmn_km_two_prod(z, z);
         var z4: f64 = z2h * z2h;
-        var c9: f64 = _pmn_cm_fma(_pmn_cm_tab(t, 7), z2h, _pmn_cm_tab(t, 6));
-        var c5: f64 = _pmn_cm_fma(_pmn_cm_tab(t, 5), z2h, _pmn_cm_tab(t, 4));
-        c5 = _pmn_cm_fma(c9, z4, c5);
+        var c9: f64 = f64_fma(_pmn_cm_tab(t, 7), z2h, _pmn_cm_tab(t, 6));
+        var c5: f64 = f64_fma(_pmn_cm_tab(t, 5), z2h, _pmn_cm_tab(t, 4));
+        c5 = f64_fma(c9, z4, c5);
         var th, tl = _pmn_km_two_prod(z2h, c5);
         var h, l = _pmn_km_fast_two_sum(_pmn_cm_tab(t, 2), th);
         var a1: f64 = tl + _pmn_cm_tab(t, 3);
         l = l + a1;
         var hc: f64 = h;
         var th2, tl2 = _pmn_km_two_prod(z2h, h);
-        var f1: f64 = _pmn_cm_fma(z2h, l, _pmn_cm_tab(t, 1));
+        var f1: f64 = f64_fma(z2h, l, _pmn_cm_tab(t, 1));
         tl2 = tl2 + f1;
         var h2, l2 = _pmn_km_fast_two_sum(_pmn_cm_tab(t, 0), th2);
-        var f2: f64 = _pmn_cm_fma(z2l, hc, tl2);
+        var f2: f64 = f64_fma(z2l, hc, tl2);
         l2 = l2 + f2;
         var h3, tl3 = _pmn_km_two_prod(h2, z);
-        var l3: f64 = _pmn_cm_fma(l2, z, tl3);
+        var l3: f64 = f64_fma(l2, z, tl3);
         var err0: f64 = 0x3BA7800000000000;     # 0x1.78p-69
         return (h3, l3, err0);
     }
@@ -155,12 +115,12 @@ fn _pmn_cm_erf_fast(z0: f64): (f64, f64, f64) {
     var c = &_PMN_CM_C + (i - 1) * 13 * 8;
     var z2: f64 = z * z;
     var z4b: f64 = z2 * z2;
-    var d9: f64 = _pmn_cm_fma(_pmn_cm_tab(c, 12), z, _pmn_cm_tab(c, 11));
-    var d7: f64 = _pmn_cm_fma(_pmn_cm_tab(c, 10), z, _pmn_cm_tab(c, 9));
-    var d5: f64 = _pmn_cm_fma(_pmn_cm_tab(c, 8), z, _pmn_cm_tab(c, 7));
+    var d9: f64 = f64_fma(_pmn_cm_tab(c, 12), z, _pmn_cm_tab(c, 11));
+    var d7: f64 = f64_fma(_pmn_cm_tab(c, 10), z, _pmn_cm_tab(c, 9));
+    var d5: f64 = f64_fma(_pmn_cm_tab(c, 8), z, _pmn_cm_tab(c, 7));
     var zc6: f64 = z * _pmn_cm_tab(c, 6);
     var c3h, c3l = _pmn_km_fast_two_sum(_pmn_cm_tab(c, 5), zc6);
-    d7 = _pmn_cm_fma(d9, z2, d7);
+    d7 = f64_fma(d9, z2, d7);
     var m5: f64 = d5 * z2;
     var c3h2, t1 = _pmn_km_fast_two_sum(c3h, m5);
     c3l = c3l + t1;
@@ -169,15 +129,15 @@ fn _pmn_cm_erf_fast(z0: f64): (f64, f64, f64) {
     c3l = c3l + t2;
     var th3, tl3b = _pmn_km_two_prod(z, c3h3);
     var c2h, c2l = _pmn_km_fast_two_sum(_pmn_cm_tab(c, 4), th3);
-    var f3: f64 = _pmn_cm_fma(z, c3l, tl3b);
+    var f3: f64 = f64_fma(z, c3l, tl3b);
     c2l = c2l + f3;
     var th4, tl4 = _pmn_km_two_prod(z, c2h);
     var hh, ll = _pmn_km_fast_two_sum(_pmn_cm_tab(c, 2), th4);
-    var f4: f64 = _pmn_cm_fma(z, c2l, _pmn_cm_tab(c, 3));
+    var f4: f64 = f64_fma(z, c2l, _pmn_cm_tab(c, 3));
     var a4: f64 = tl4 + f4;
     ll = ll + a4;
     var th5, tl5 = _pmn_km_two_prod(z, hh);
-    tl5 = _pmn_cm_fma(z, ll, tl5);
+    tl5 = f64_fma(z, ll, tl5);
     var hf, lf = _pmn_km_fast_two_sum(_pmn_cm_tab(c, 0), th5);
     var a5: f64 = tl5 + _pmn_cm_tab(c, 1);
     lf = lf + a5;
@@ -193,16 +153,16 @@ fn _pmn_cm_erf_acc_tiny_poly(z: f64): (f64, f64) {
     var h: f64 = _pmn_cm_tab(p, 14);
     var a = 19;
     while (a > 11) {
-        h = _pmn_cm_fma(h, z2, _pmn_cm_tab(p, a / 2 + 4));
+        h = f64_fma(h, z2, _pmn_cm_tab(p, a / 2 + 4));
         a = a - 2;
     }
     var l: f64 = 0.0;
     a = 11;
     while (a > 7) {
         var th, tl = _pmn_km_two_prod(h, z);
-        tl = _pmn_cm_fma(l, z, tl);
+        tl = f64_fma(l, z, tl);
         var h2, l2 = _pmn_km_two_prod(th, z);
-        l2 = _pmn_cm_fma(tl, z, l2);
+        l2 = f64_fma(tl, z, l2);
         var h3, t3 = _pmn_km_fast_two_sum(_pmn_cm_tab(p, a / 2 + 4), h2);
         h = h3;
         l = l2 + t3;
@@ -211,9 +171,9 @@ fn _pmn_cm_erf_acc_tiny_poly(z: f64): (f64, f64) {
     a = 7;
     while (a >= 1) {
         var th4, tl4 = _pmn_km_two_prod(h, z);
-        tl4 = _pmn_cm_fma(l, z, tl4);
+        tl4 = f64_fma(l, z, tl4);
         var h4, l4 = _pmn_km_two_prod(th4, z);
-        l4 = _pmn_cm_fma(tl4, z, l4);
+        l4 = f64_fma(tl4, z, l4);
         var h5, t5 = _pmn_km_fast_two_sum(_pmn_cm_tab(p, a - 1), h4);
         h = h5;
         var s5: f64 = _pmn_cm_tab(p, a) + t5;
@@ -221,7 +181,7 @@ fn _pmn_cm_erf_acc_tiny_poly(z: f64): (f64, f64) {
         a = a - 2;
     }
     var h6, tl6 = _pmn_km_two_prod(h, z);
-    var l6: f64 = _pmn_cm_fma(l, z, tl6);
+    var l6: f64 = f64_fma(l, z, tl6);
     return (h6, l6);
 }
 
@@ -238,14 +198,14 @@ fn _pmn_cm_erf_acc_poly(z0: f64): (f64, f64) {
     var h: f64 = _pmn_cm_tab(p, 26);
     var j = 17;
     while (j > 10) {
-        h = _pmn_cm_fma(h, z, _pmn_cm_tab(p, 8 + j));
+        h = f64_fma(h, z, _pmn_cm_tab(p, 8 + j));
         j = j - 1;
     }
     var l: f64 = 0.0;
     j = 10;
     while (j > 7) {
         var th, tl = _pmn_km_two_prod(h, z);
-        tl = _pmn_cm_fma(l, z, tl);
+        tl = f64_fma(l, z, tl);
         var h2, l2 = _pmn_km_two_sum(_pmn_cm_tab(p, 8 + j), th);
         h = h2;
         l = l2 + tl;
@@ -254,7 +214,7 @@ fn _pmn_cm_erf_acc_poly(z0: f64): (f64, f64) {
     j = 7;
     while (j >= 0) {
         var th3, tl3 = _pmn_km_two_prod(h, z);
-        tl3 = _pmn_cm_fma(l, z, tl3);
+        tl3 = f64_fma(l, z, tl3);
         var h3, l3 = _pmn_km_two_sum(_pmn_cm_tab(p, 2 * j), th3);
         h = h3;
         var s3: f64 = _pmn_cm_tab(p, 2 * j + 1) + tl3;
@@ -327,12 +287,12 @@ fn _pmn_cm_erf(x: f64): f64 {
         var s106: f64 = 0x4690000000000000;     # 0x1p106
         var sx: f64 = x * s106;
         var h, l = _pmn_km_two_prod(ch, sx);
-        l = _pmn_cm_fma(cl, sx, l);
+        l = f64_fma(cl, sx, l);
         var ys: f64 = y * s106;
         var d: f64 = h - ys;
         l = l + d;
-        var res: f64 = _pmn_cm_fma_tiny(l, y);
-        return res;
+        var d106: f64 = 0x3950000000000000;     # 0x1p-106
+        return f64_fma(l, d106, y);             # one rounding, a subnormal result included
     }
     var fh, fl, err = _pmn_cm_erf_fast(z);
     var sgn = load64(&x) & 0x8000000000000000;
@@ -341,9 +301,9 @@ fn _pmn_cm_erf(x: f64): f64 {
     var u: f64 = ub;
     var v: f64 = vb;
     var nu: f64 = -u;
-    var a1: f64 = _pmn_cm_fma(err, nu, v);
+    var a1: f64 = f64_fma(err, nu, v);
     var left: f64 = u + a1;
-    var a2: f64 = _pmn_cm_fma(err, u, v);
+    var a2: f64 = f64_fma(err, u, v);
     var right: f64 = u + a2;
     if (left == right) { return left; }
     var ah, al = _pmn_cm_erf_accurate(z);
@@ -379,8 +339,8 @@ fn _pmn_cm_erf_acc(x: f64): f64 {
 fn _pmn_cm_q_1(zh: f64, zl: f64): (f64, f64) {
     var q1 = &_PMN_CM_Q1;
     var z: f64 = zh + zl;
-    var q: f64 = _pmn_cm_fma(_pmn_cm_tab(q1, 4), zh, _pmn_cm_tab(q1, 3));
-    q = _pmn_cm_fma(q, z, _pmn_cm_tab(q1, 2));
+    var q: f64 = f64_fma(_pmn_cm_tab(q1, 4), zh, _pmn_cm_tab(q1, 3));
+    q = f64_fma(q, z, _pmn_cm_tab(q1, 2));
     var qz: f64 = q * z;
     var h, l = _pmn_km_fast_two_sum(_pmn_cm_tab(q1, 1), qz);
     var h2, l2 = _pmn_cm_d_mul(zh, zl, h, l);
@@ -429,28 +389,28 @@ fn _pmn_cm_exp_accurate(xh: f64, xl: f64): (f64, f64, i64) {
     var l2h: f64 = _PMN_CM_D_LOG2Hacc;
     var l2l: f64 = _PMN_CM_D_LOG2Lacc;
     var l2t: f64 = _PMN_CM_D_LOG2tiny;
-    var yh: f64 = _pmn_cm_fma(nk, l2h, xh);
+    var yh: f64 = f64_fma(nk, l2h, xh);
     var kl: f64 = nk * l2l;
     var th, tl = _pmn_km_two_sum(kl, xl);
     var yh2, yl = _pmn_km_fast_two_sum(yh, th);
     var ytl: f64 = yl + tl;
-    var yl2: f64 = _pmn_cm_fma(nk, l2t, ytl);
+    var yl2: f64 = f64_fma(nk, l2t, ytl);
     var e2 = &_PMN_CM_E2;
     var h: f64 = _pmn_cm_tab(e2, 27);
     var i = 18;
     while (i >= 16) {
-        h = _pmn_cm_fma(h, yh2, _pmn_cm_tab(e2, i + 8));
+        h = f64_fma(h, yh2, _pmn_cm_tab(e2, i + 8));
         i = i - 1;
     }
     var ah, al = _pmn_km_two_prod(h, yh2);
-    al = _pmn_cm_fma(h, yl2, al);
+    al = f64_fma(h, yl2, al);
     var hh, ll = _pmn_km_fast_two_sum(_pmn_cm_tab(e2, 23), ah);
     ll = ll + al;
     i = 14;
     while (i >= 8) {
         var bh, bl = _pmn_km_two_prod(hh, yh2);
-        bl = _pmn_cm_fma(hh, yl2, bl);
-        bl = _pmn_cm_fma(ll, yh2, bl);
+        bl = f64_fma(hh, yl2, bl);
+        bl = f64_fma(ll, yh2, bl);
         var ch, cl = _pmn_km_fast_two_sum(_pmn_cm_tab(e2, i + 8), bh);
         hh = ch;
         ll = cl + bl;
@@ -459,8 +419,8 @@ fn _pmn_cm_exp_accurate(xh: f64, xl: f64): (f64, f64, i64) {
     i = 7;
     while (i >= 0) {
         var dh, dl = _pmn_km_two_prod(hh, yh2);
-        dl = _pmn_cm_fma(hh, yl2, dl);
-        dl = _pmn_cm_fma(ll, yh2, dl);
+        dl = f64_fma(hh, yl2, dl);
+        dl = f64_fma(ll, yh2, dl);
         var fh, fl = _pmn_km_fast_two_sum(_pmn_cm_tab(e2, 2 * i), dh);
         hh = fh;
         var s: f64 = dl + _pmn_cm_tab(e2, 2 * i + 1);
@@ -481,7 +441,7 @@ fn _pmn_cm_erfc_asympt_fast(x: f64): (f64, f64, f64) {
     var eh, el = _pmn_cm_exp_1(nuh, nul);
     var yh: f64 = 1.0 / x;
     var nx: f64 = -x;
-    var f: f64 = _pmn_cm_fma(nx, yh, 1.0);
+    var f: f64 = f64_fma(nx, yh, 1.0);
     var yl: f64 = yh * f;
     var thr = &_PMN_CM_ASFAST_THR;
     var i = 0;
@@ -489,10 +449,10 @@ fn _pmn_cm_erfc_asympt_fast(x: f64): (f64, f64, f64) {
     var p = &_PMN_CM_T + i * 13 * 8;
     var vh, vl = _pmn_km_two_prod(yh, yh);
     var y2: f64 = 2.0 * yh;
-    vl = _pmn_cm_fma(y2, yl, vl);
+    vl = f64_fma(y2, yl, vl);
     var zh: f64 = _pmn_cm_tab(p, 12);
-    zh = _pmn_cm_fma(zh, vh, _pmn_cm_tab(p, 11));
-    zh = _pmn_cm_fma(zh, vh, _pmn_cm_tab(p, 10));
+    zh = f64_fma(zh, vh, _pmn_cm_tab(p, 11));
+    zh = f64_fma(zh, vh, _pmn_cm_tab(p, 10));
     var h, l = _pmn_cm_s_mul(zh, vh, vl);
     var zh2, zl = _pmn_km_fast_two_sum(_pmn_cm_tab(p, 9), h);
     zl = zl + l;
@@ -575,7 +535,7 @@ fn _pmn_cm_erfc_asympt_accurate(x: f64): f64 {
     var eh, el, e = _pmn_cm_exp_accurate(nuh, nul);
     var yh: f64 = 1.0 / x;
     var nx: f64 = -x;
-    var f: f64 = _pmn_cm_fma(nx, yh, 1.0);
+    var f: f64 = f64_fma(nx, yh, 1.0);
     var yl: f64 = yh * f;
     var thr = &_PMN_CM_ASACC_THR;
     var i = 0;
@@ -583,14 +543,14 @@ fn _pmn_cm_erfc_asympt_accurate(x: f64): f64 {
     var p = &_PMN_CM_TACC + i * 30 * 8;
     var vh, vl = _pmn_km_two_prod(yh, yh);
     var y2: f64 = 2.0 * yh;
-    vl = _pmn_cm_fma(y2, yl, vl);
+    vl = f64_fma(y2, yl, vl);
     var zh: f64 = _pmn_cm_tab(p, 14 + 6 + i);
     var zl: f64 = 0.0;
     var j = 27 + 2 * i;
     while (j >= 13) {
         var h, l = _pmn_km_two_prod(zh, vh);
-        l = _pmn_cm_fma(zh, vl, l);
-        l = _pmn_cm_fma(zl, vh, l);
+        l = f64_fma(zh, vl, l);
+        l = f64_fma(zl, vh, l);
         var zh2, zl2 = _pmn_km_two_sum(_pmn_cm_tab(p, (j - 1) / 2 + 6), h);
         zh = zh2;
         zl = zl2 + l;
@@ -599,8 +559,8 @@ fn _pmn_cm_erfc_asympt_accurate(x: f64): f64 {
     j = 11;
     while (j >= 1) {
         var h3, l3 = _pmn_km_two_prod(zh, vh);
-        l3 = _pmn_cm_fma(zh, vl, l3);
-        l3 = _pmn_cm_fma(zl, vh, l3);
+        l3 = f64_fma(zh, vl, l3);
+        l3 = f64_fma(zl, vh, l3);
         var zh3, zl3 = _pmn_km_two_sum(_pmn_cm_tab(p, j - 1), h3);
         zh = zh3;
         var s3: f64 = l3 + _pmn_cm_tab(p, j);
@@ -608,12 +568,12 @@ fn _pmn_cm_erfc_asympt_accurate(x: f64): f64 {
         j = j - 2;
     }
     var wh, wl = _pmn_km_two_prod(zh, yh);
-    wl = _pmn_cm_fma(zh, yl, wl);
-    wl = _pmn_cm_fma(zl, yh, wl);
+    wl = f64_fma(zh, yl, wl);
+    wl = f64_fma(zl, yh, wl);
     var wh2, wl2 = _pmn_km_fast_two_sum(wh, wl);
     var rh, rl = _pmn_km_two_prod(wh2, eh);
-    rl = _pmn_cm_fma(wh2, el, rl);
-    rl = _pmn_cm_fma(wl2, eh, rl);
+    rl = f64_fma(wh2, el, rl);
+    rl = f64_fma(wl2, eh, rl);
     var sum: f64 = rh + rl;
     var res: f64 = _pmn_cm_ldexp(sum, e);
     var dmin: f64 = 0x0010000000000000;         # 0x1p-1022
@@ -689,7 +649,7 @@ fn _pmn_cm_erfc(x: f64): f64 {
         if (lo <= x) {
             var nx: f64 = -x;
             var s54: f64 = 0x3C90000000000000;  # 0x1p-54
-            var r1: f64 = _pmn_cm_fma(nx, s54, 1.0);
+            var r1: f64 = f64_fma(nx, s54, 1.0);
             return r1;
         }
     } else {
@@ -707,7 +667,7 @@ fn _pmn_cm_erfc(x: f64): f64 {
         if (x <= hi) {
             var nx2: f64 = -x;
             var s542: f64 = 0x3C90000000000000; # 0x1p-54
-            var r3: f64 = _pmn_cm_fma(nx2, s542, 1.0);
+            var r3: f64 = f64_fma(nx2, s542, 1.0);
             return r3;
         }
     }
@@ -753,7 +713,7 @@ fn _pmn_cm_ncdf_arg(z: f64): (f64, f64) {
 fn _pmn_cm_ncdf_rho(h: f64, l: f64, e: f64): f64 {
     var h2: f64 = h * h;
     var nh2: f64 = -h2;
-    var t: f64 = _pmn_km_cr_exp(nh2);
+    var t: f64 = _pmn_exp(nh2);
     var a: f64 = l * _PMN_CM_D_CH;                  # CH = RN(2/√π)
     var b: f64 = a * t;
     var r: f64 = b / e;
@@ -772,7 +732,7 @@ fn _pmn_cm_asympt_dd(x: f64, wout): (f64, f64, i64) {
     var eh, el, e = _pmn_cm_exp_accurate(nuh, nul);
     var yh: f64 = 1.0 / x;
     var nx: f64 = -x;
-    var f: f64 = _pmn_cm_fma(nx, yh, 1.0);
+    var f: f64 = f64_fma(nx, yh, 1.0);
     var yl: f64 = yh * f;
     var thr = &_PMN_CM_ASACC_THR;
     var i = 0;
@@ -780,14 +740,14 @@ fn _pmn_cm_asympt_dd(x: f64, wout): (f64, f64, i64) {
     var p = &_PMN_CM_TACC + i * 30 * 8;
     var vh, vl = _pmn_km_two_prod(yh, yh);
     var y2: f64 = 2.0 * yh;
-    vl = _pmn_cm_fma(y2, yl, vl);
+    vl = f64_fma(y2, yl, vl);
     var zh: f64 = _pmn_cm_tab(p, 14 + 6 + i);
     var zl: f64 = 0.0;
     var j = 27 + 2 * i;
     while (j >= 13) {
         var h, l = _pmn_km_two_prod(zh, vh);
-        l = _pmn_cm_fma(zh, vl, l);
-        l = _pmn_cm_fma(zl, vh, l);
+        l = f64_fma(zh, vl, l);
+        l = f64_fma(zl, vh, l);
         var zh2, zl2 = _pmn_km_two_sum(_pmn_cm_tab(p, (j - 1) / 2 + 6), h);
         zh = zh2;
         zl = zl2 + l;
@@ -796,8 +756,8 @@ fn _pmn_cm_asympt_dd(x: f64, wout): (f64, f64, i64) {
     j = 11;
     while (j >= 1) {
         var h3, l3 = _pmn_km_two_prod(zh, vh);
-        l3 = _pmn_cm_fma(zh, vl, l3);
-        l3 = _pmn_cm_fma(zl, vh, l3);
+        l3 = f64_fma(zh, vl, l3);
+        l3 = f64_fma(zl, vh, l3);
         var zh3, zl3 = _pmn_km_two_sum(_pmn_cm_tab(p, j - 1), h3);
         zh = zh3;
         var s3: f64 = l3 + _pmn_cm_tab(p, j);
@@ -805,19 +765,19 @@ fn _pmn_cm_asympt_dd(x: f64, wout): (f64, f64, i64) {
         j = j - 2;
     }
     var wh, wl = _pmn_km_two_prod(zh, yh);
-    wl = _pmn_cm_fma(zh, yl, wl);
-    wl = _pmn_cm_fma(zl, yh, wl);
+    wl = f64_fma(zh, yl, wl);
+    wl = f64_fma(zl, yh, wl);
     var wh2, wl2 = _pmn_km_fast_two_sum(wh, wl);
     var rh, rl = _pmn_km_two_prod(wh2, eh);
-    rl = _pmn_cm_fma(wh2, el, rl);
-    rl = _pmn_cm_fma(wl2, eh, rl);
+    rl = f64_fma(wh2, el, rl);
+    rl = f64_fma(wl2, eh, rl);
     store64(wout, wh2);
     return (rh, rl, e);
 }
 
 # RN((rh + rl)·2^e) with one rounding, for rh > 0 and |rl| ≤ ulp(rh): a normal result is RN(rh + rl) scaled exactly;
 # a subnormal one is N·2^-1074 with N = RN(2^52 + (rh + rl)·2^(e+1074)) − 2^52 (the grid of [2^52, 2^53) is 1, and
-# both scalings are exact), as _pmn_cm_fma_tiny does.
+# both scalings are exact).
 #must_use
 fn _pmn_cm_round_scaled(rh: f64, rl: f64, e): f64 {
     var r: f64 = rh + rl;

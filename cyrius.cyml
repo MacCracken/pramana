@@ -5,7 +5,7 @@ description = "pramana — statistics and probability: distributions, special fu
 license = "GPL-3.0-only"
 repository = "https://github.com/MacCracken/pramana"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 entry = "src/main.cyr"
@@ -14,35 +14,35 @@ output = "build/pramana"
 dce = true
 
 # stdlib leaves, vendored into lib/ by `cyrius deps` and prepended to every compile (port plan §5 step 3).
-#   math     — f64 basics (sqrt, floor, abs, f64_from / f64_to) and the polyfills; every transcendental goes
-#              through pramana's correctly rounded functions instead (ADR 009)
-#   ganita   — ganita_f64_cbrt (exact; the Wilson–Hilferty branch), and the Cholesky pair if probe P5 keeps it
+#   math     — f64 basics (sqrt, floor, abs, min, max, fma, the conversions); its own exp, ln, sin and the like are not
+#              used: every transcendental is correctly rounded (ADR 009)
+#   ganita   — the correctly rounded transcendentals (`ganita_f64_<f>_cr`) and ganita_f64_cbrt, through src/mathx.cyr
 #   overflow — the saturating `+|` / `-|` / `*|` operators (u64 / PmnU128 combinatorics, the ulp distance)
 #   tagged / result — the value-form Option and Result
 #   freelist — fl_alloc / fl_free: owned objects with a `_drop` (port plan D11)
 #   fnptr    — callbacks as a function pointer plus a context (Monte Carlo, MH, Gibbs, the KS one-sample CDF; D7)
 #   atomic   — compare-and-swap for the work-table pool (kimiya ADR 0007; D11)
 #   bayan    — the JSON value tree under the hand codecs (D5)
+#   float_text — an f64's text as serde_json, `{:?}`, `{}` and `{:.p}` write it
+#   sort     — the stable sorts
 # No hisab: its four 1.4.0 routines are transcribed into src/linalg.cyr (port plan §8.2, ADR 008).
 # sandhi (HTTP) joins only for the `ai` code, outside the core bundle (D8, probe P8).
 [deps]
 stdlib = ["syscalls", "string", "alloc", "str", "fmt", "io", "vec", "math", "ganita",
-    "overflow", "tagged", "result", "freelist", "fnptr", "atomic", "bayan"]
+    "overflow", "tagged", "result", "freelist", "fnptr", "atomic", "bayan", "float_text", "sort"]
 
 # Test / bench / fuzz compiles only.
 [test]
 stdlib = ["assert", "bench", "thread"]
 
-# The library's modules, in dependency order (port plan §5 step 3: error → constants → crmath_data → crmath → mathx →
-# json → rng → combinatorics → bridge → special → …). `cyrius distlib` bundles them into dist/pramana.cyr; tests
-# include the same list through tests/lib.cyr, which must stay in step.
+# The library's modules, in dependency order (port plan §5 step 3). `cyrius distlib` bundles them into
+# dist/pramana.cyr; tests include the same list through tests/lib.cyr, which must stay in step.
 [lib]
 modules = [
     "src/error.cyr",
     "src/constants.cyr",
     "src/crmath_data.cyr",
     "src/crmath.cyr",
-    "src/crmath_ext.cyr",
     "src/dd.cyr",
     "src/crerf_data.cyr",
     "src/crerf.cyr",
@@ -52,7 +52,6 @@ modules = [
     "src/gammainc.cyr",
     "src/betainc.cyr",
     "src/mathx.cyr",
-    "src/fmtf.cyr",
     "src/pool.cyr",
     "src/json.cyr",
     "src/debug.cyr",
@@ -87,7 +86,6 @@ modules = [
     "src/constants.cyr",
     "src/crmath_data.cyr",
     "src/crmath.cyr",
-    "src/crmath_ext.cyr",
     "src/dd.cyr",
     "src/crerf_data.cyr",
     "src/crerf.cyr",
@@ -97,7 +95,6 @@ modules = [
     "src/gammainc.cyr",
     "src/betainc.cyr",
     "src/mathx.cyr",
-    "src/fmtf.cyr",
     "src/pool.cyr",
     "src/json.cyr",
     "src/debug.cyr",

@@ -25,7 +25,7 @@ python3 -I -B scripts/golden/probe_tables.py .                # compile src/cons
 ```
 
 Generating needs Python 3, glibc 2.44 on x86_64 (1.3.0's own bits are glibc's) and MPFR (libmpfr6, through ctypes).
-CI runs both commands before the build.
+CI runs both before the tests.
 
 The format and the comparison rules are pravash's (`/home/macro/Repos/pravash`, at its tag 2.0.0, `scripts/oracle/`),
 which are impetus's, kimiya's and tanmatra's: every port's harness reads the same files. This README records what is
@@ -180,9 +180,10 @@ the same result. The models are that proof's record: change one and its rows mov
   pinned by sha256. `python3 -I -B scripts/golden/strd.py .` prints each certified
   value's LRE from the models, which the replay proves equal to the port (port-parity §10.3).
 - **`json.map.tsv`** (ADR 007 row 16), written by `validate.py --write-cr`. These are the rows serde_json reads only
-  by skipping a member unchecked, which bayan refuses whole: a duplicate key, nesting past 128 levels, or a lone
-  surrogate. `validate.py` finds them with its own model of bayan's three whole-document refusals. They map to
-  `E:Deserialize` and pass as accepted (ADR 7).
+  by skipping a member that nests past 128 levels, which bayan refuses whole. `validate.py` finds them by counting
+  the document's depth itself. They map to `E:Deserialize` and pass as accepted (ADR 7). Until 2.0.3 the overlay also
+  held the rows whose skipped member has a duplicate key or a lone surrogate (381 rows in all), which the port reads
+  now.
 - **The constants come from the source** (`emit/m_constants.py`, on `validate.py`'s `python_constants`).
   - **Why from the source:** pramana's constants are private, so no API exposes them. The extractor reads every
     `const` item in the library code, function-local tables included, parses each literal as Rust does (correctly
@@ -228,7 +229,7 @@ the same result. The models are that proof's record: change one and its rows mov
 | `constants` | M0 | 112 | `emit/m_constants.py` | `src/constants.cyr` and the harness's lookup `tests/constants_rows.cyr` |
 | `math` | M0 | 35,597 | `emit/m_math.py` | `math.cr.tsv`, 76 rows |
 | `fmt` | M1 d1 | 25,200 | `emit/m_fmt.py` | — |
-| `json` | M1 d3a–d4, e1, M3 a1–d2, M4 a2–b2, M5 a–c, M6 a–b, M7 a–b | 11,533 | `emit/m_json.py` | `json.map.tsv`, 381 rows (ADR 007 row 16) |
+| `json` | M1 d3a–d4, e1, M3 a1–d2, M4 a2–b2, M5 a–c, M6 a–b, M7 a–b | 11,533 | `emit/m_json.py` | `json.map.tsv`, 114 rows (ADR 007 row 16) |
 | `rng` | M1 e1 | 46 | `emit/m_rng.py` | — |
 | `bridge` | M1 e3 | 5,553 | `emit/m_bridge.py` | `bridge.cr.tsv`, 0 rows (glibc's exp, ln and log2 are correctly rounded on every input) |
 | `debug` | M1 f, M3 a1–d2, M4 a2–b2, M5 a–c, M6 a–b, M7 a–b | 25,992 | `emit/m_debug.py` | — |

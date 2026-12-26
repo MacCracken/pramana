@@ -26,7 +26,7 @@
 # 1.3.0 is off by up to 583 ulp on §3.2's rows and 1.7×10⁵ near the mean; with the fixes, crverify's 140,098 rows from
 # shapes of 2^-1074 to 1e9 are within 1.0 ulp. It costs 10–17× 1.3.0's form: every loop step is double-double.
 #
-# UPSTREAM(L8): ganita:docs/development/issues/2026-11-15-special-functions-scope-request.md
+# UPSTREAM(L8): ganita:docs/development/issues/archived/2026-11-15-special-functions-scope-request.md
 #   replace with ganita's incomplete beta if it takes the special functions on, at ADR 009's bound; parity: every
 #   beta_inc row of special.ref.tsv
 
@@ -40,7 +40,7 @@ fn _pmn_bi_digamma(z: f64): f64 {
         s = s - r;
         w = w + 1.0;
     }
-    var lw: f64 = _pmn_km_cr_ln(w);
+    var lw: f64 = _pmn_ln(w);
     var iw: f64 = 1.0 / w;
     var i2: f64 = iw * iw;
     var t: f64 = i2 * (0.083333333333333333 - i2 * (0.0083333333333333333 - i2 * 0.003968253968253968));
@@ -681,7 +681,7 @@ fn _pmn_bi_comp(a: f64, b: f64, xh: f64, xl: f64): f64 {
 # ≤ 0; (0, 1) for x ≤ 0; (1, 0) for y ≤ 0; each as Rust's.
 #must_use
 fn _pmn_bi_beta_inc(a: f64, b: f64, x: f64, y: f64): (f64, f64) {
-    var nan: f64 = _PMN_F64_NAN;
+    var nan: f64 = F64_NAN;
     if (x != x || y != y || a != a || b != b || a <= 0.0 || b <= 0.0) { return (nan, nan); }
     if (x <= 0.0) { return (0.0, 1.0); }
     if (y <= 0.0) { return (1.0, 0.0); }

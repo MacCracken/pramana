@@ -48,19 +48,19 @@ fn row(name: cstring, which): i64 {
         while (i < 4096) {
             var x: f64 = load64(g_xs + i * 8);
             var r: f64 = 0.0;
-            if (which == 0) { r = _pmn_km_cr_exp(x); }
-            if (which == 1) { r = _pmn_km_cr_ln(x); }
-            if (which == 2) { r = _pmn_km_cr_expm1(x); }
+            if (which == 0) { r = _pmn_exp(x); }
+            if (which == 1) { r = _pmn_ln(x); }
+            if (which == 2) { r = _pmn_exp_m1(x); }
             if (which == 3) {
                 var y: f64 = load64(g_ys + i * 8);
-                r = _pmn_km_cr_pow(x, y);
+                r = _pmn_powf(x, y);
             }
-            if (which == 4) { r = _pmn_km_cr_sin(x); }
-            if (which == 5) { r = _pmn_km_cr_cos(x); }
-            if (which == 6) { r = _pmn_km_cr_atan2(x, 1.0); }
-            if (which == 7) { r = _pmn_cr_log1p(x); }
-            if (which == 8) { r = _pmn_cr_tan(x); }
-            if (which == 9) { r = _pmn_cr_log2(x); }
+            if (which == 4) { r = _pmn_sin(x); }
+            if (which == 5) { r = _pmn_cos(x); }
+            if (which == 6) { r = _pmn_atan(x); }
+            if (which == 7) { r = _pmn_ln_1p(x); }
+            if (which == 8) { r = _pmn_tan(x); }
+            if (which == 9) { r = _pmn_log2(x); }
             s = s + r;
             i = i + 1;
         }

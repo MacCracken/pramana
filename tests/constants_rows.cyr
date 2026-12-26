@@ -422,23 +422,23 @@ fn _par_constant_row(np, nl): i64 {
         return 1;
     }
     if (_par_eq(np, nl, "f64::EPSILON") == 1) {
-        _par_got_f(_PMN_F64_EPSILON);
+        _par_got_f(F64_EPSILON);
         return 1;
     }
     if (_par_eq(np, nl, "f64::MIN_POSITIVE") == 1) {
-        _par_got_f(_PMN_F64_MIN_POSITIVE);
+        _par_got_f(F64_MIN_POSITIVE);
         return 1;
     }
     if (_par_eq(np, nl, "f64::INFINITY") == 1) {
-        _par_got_f(_PMN_F64_INFINITY);
+        _par_got_f(F64_INFINITY);
         return 1;
     }
     if (_par_eq(np, nl, "f64::NEG_INFINITY") == 1) {
-        _par_got_f(_PMN_F64_NEG_INFINITY);
+        _par_got_f(F64_NEG_INFINITY);
         return 1;
     }
     if (_par_eq(np, nl, "f64::NAN") == 1) {
-        _par_got_f(_PMN_F64_NAN);
+        _par_got_f(F64_NAN);
         return 1;
     }
     if (_par_eq(np, nl, "f64::consts::PI") == 1) {

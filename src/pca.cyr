@@ -127,7 +127,7 @@ fn pmn_pca(out: *PmnPcaResult, vars, p): i64 {
         while (go == 1 && j >= 0) {
             var oj = load64(idx + j * 8);
             var lj: f64 = load64(evals + oj * 8);
-            if (_pmn_total_cmp(lj, lq) < 0) {
+            if (f64_total_cmp(lj, lq) < 0) {
                 store64(idx + (j + 1) * 8, oj);
                 j = j - 1;
             } else {
@@ -145,11 +145,11 @@ fn pmn_pca(out: *PmnPcaResult, vars, p): i64 {
     for (var t = 0; t < p; t = t + 1) {
         var o = load64(idx + t * 8);
         var lv: f64 = load64(evals + o * 8);
-        var fv: f64 = _pmn_max(lv, 0.0);
+        var fv: f64 = f64_max(lv, 0.0);
         store64(out.evals + t * 8, fv);
         total = total + fv;
         store64(out.offs + t * 8, t * p);
-        _pmn_copy_words(out.comp + t * p * 8, evecs + o * p * 8, p);
+        memcpy(out.comp + t * p * 8, evecs + o * p * 8, p * 8);
     }
     store64(out.offs + p * 8, pp);
     for (var u = 0; u < p; u = u + 1) {
@@ -172,7 +172,7 @@ fn PmnPcaResult_clone(out: *PmnPcaResult, src: *PmnPcaResult): i64 {
     var tmp: PmnPcaResult;
     var e = _pmn_pca_alloc(&tmp, src.rows, cells, src.ne, src.nr);
     if (e != PMN_ERR_NONE) { return e; }
-    _pmn_copy_words(tmp.buf, src.buf, src.rows + 1 + cells + src.ne + src.nr);
+    memcpy(tmp.buf, src.buf, (src.rows + 1 + cells + src.ne + src.nr) * 8);
     out.buf = tmp.buf;
     out.rows = tmp.rows;
     out.offs = tmp.offs;

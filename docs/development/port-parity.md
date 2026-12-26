@@ -414,6 +414,9 @@ row, which histograms alone can't show.
 | `shadow: f64_atan (native)` | `0x3858beef12ee1f82` | same | `0x1e6b9857f97bd6c0` |
 | `shadow: f64_log2 (native)` | `0x53e07328846fc92c` | same | `0xd39f611333e1ba8f` |
 
+**2026-12-24:** these digests are of the fold used until 2.0.2, which could miss a flipped sign. §15 has the fold that
+replaced it and the primitives' digests under it.
+
 **The native builtins differ on aarch64, by design.** On x86_64, `f64_exp`, `f64_ln`, `f64_atan` and `f64_log2` are
 x87 code. On aarch64 they are the polyfills, so there each shadow's digest equals the dispatched polyfill form's
 x86_64 digest. That cross-match independently confirms the choice: the polyfills are the cross-target forms. PE
@@ -4695,3 +4698,87 @@ archive`) with the 2.0.2 tree, each built on cyrius 6.7.18.
   prints the advisory: sandhi's stdlib leaves are about 127 KB alone (ledger §10). A program that also includes kimiya
   2.0.2's `src/mathx_data.cyr` resolves each of pramana's eight table names to kimiya's own address, and adds 194 B of
   `.rodata` (kimiya's two other tables): the compiler stores each table's bytes once.
+
+## 15. 2.0.3: cyrius 6.7.24, and ten stand-ins given back (2026-12-24)
+
+cyrius 6.7.24 bundles ganita 1.5.1 and bayan 1.11.7. With them, ten of the ledger's sixteen stand-ins convert (port plan
+§10): pramana calls the library where it carried a copy or a workaround. Two more rows close with pramana's own code
+kept, and four stay open. Every measurement below compares the 2.0.2 tag built on cyrius 6.7.18 with the 2.0.3 tree on
+6.7.24.
+
+- **The replay.** 315,477 rows ok and 54,086 accepted (ADR 9: 53,972; ADR 7: 114), nothing failed, measured or pending,
+  on x86_64 ELF (plain and bounds-checked), PE and aarch64. 2.0.2 had 315,210 and 54,353 (ADR 7: 381). The 267 rows that
+  moved are JSON documents that 1.3.0 reads and 2.0.2 refused whole; none moved the other way.
+- **The corpus.** `gen.py` and `validate.py` write 48 of the 49 files byte for byte as they were. `json.map.tsv`, the
+  list of accepted refusals, goes from 381 rows to 114: only nesting past 128 levels is left in it.
+- **The digests' fold missed a sign.** It was FNV-1a over 64-bit words, `h = (h ^ v)·p` with p odd. A multiply carries a
+  difference only upward, so one in v's top bit, a float's sign, stays in h's top bit for good, and a second one takes it
+  back: a sign flipped in an even number of results left the digest as it was. `_par_dg_step` follows each multiply
+  with `x ^ (x >> 29)`. Of three words, flipping two signs leaves the old fold's digest unchanged and changes the new
+  one's.
+- **The library, bit for bit, under the new fold.** The replay with every result word of every row (f64 bits, integers
+  and text) folded into a digest per module, 2.0.2's code against 2.0.3's: 19 of the 20 modules give the same digest,
+  NaN results included, on x86_64 ELF and on aarch64. The twentieth, json, differs by the 267 rows above.
+- **NaN signs between targets.** On aarch64 eleven modules (bayesian, bridge, descriptive, dist, linalg, math,
+  monte_carlo, regression, soorat, special and timeseries) give a full digest that is not x86's, and all twenty give x86's
+  once a NaN counts as a NaN. The difference is the sign of the hardware's default NaN, and 2.0.2 has the same eleven.
+  §14 counted four, which is what the old fold could see. PE gives x86_64 ELF's digests everywhere.
+- **The primitives under the new fold**, the same for 2.0.2 and 2.0.3 and on the three targets:
+
+  | Digest | Value |
+  |---|---|
+  | `const` | `0xf754a1d1c2f07036` |
+  | `f64::exp` | `0x39bb5f6983decd29` |
+  | `f64::ln` | `0xea2e17017bae3676` |
+  | `f64::ln_1p` | `0x521f31100ff47a` |
+  | `f64::exp_m1` | `0x97f7e605c32ed535` |
+  | `f64::powf` | `0x9558b7000b6c2175` |
+  | `f64::sin` | `0x8708aa7239f9a84b` |
+  | `f64::cos` | `0x8b763fc8b679e6b8` |
+  | `f64::tan` | `0x26ad128ef257e1f4` |
+  | `f64::atan` | `0x6ef3263e0edb1e04` |
+  | `f64::log2` | `0xf93e3a1c628a4704` |
+  | `f64::cbrt` | `0xc8449850263358e8` |
+
+- **`crverify`'s rows.** Every row set comes out byte for byte as 2.0.2's code gives it, on x86_64, PE and aarch64, so
+  the MPFR results on record hold without a new run: erf and erfc (2,768,534 rows, sha256 `3f5d4792044d9e0b`, §8.5), Φ
+  (1,146,809, `5e37569875c320a4`, §8.6), lnΓ (`b9b77d894d78127f`, §8.7), the incomplete gamma (`0714f60026574372`, §8.8)
+  and the incomplete beta (`b76122f13845ebdd`, §8.9). The primitives' set lost its 600,000 rows for the accurate paths
+  that went with the vendored code: on the 11,018,874 that are left, 2.0.2's functions and ganita's give one output
+  (`2b7599bea888abd5`, x86_64; PE the same).
+- **NaN arguments.** All ten transcendentals, cbrt and both sides of powf give a NaN back quieted, its sign and payload
+  kept, on three targets (`tests/mathx.tcyr`, nine NaNs each). Two answers changed: cbrt's, which returned a signaling
+  NaN as it was, and powf's with a quiet base and a signaling exponent on aarch64, which was the exponent's NaN and is
+  the base's now, as on x86. This closes §14's new target dependence: atan2 is no longer pramana's, whose only use of it
+  was atan.
+- **Mutants.** 1,292, each one change to a statement that 2.0.3 adds to `src/json.cyr`, `src/ai.cyr`, `src/sort.cyr` or
+  `src/descriptive.cyr`, or changes there: a comparison moved by one or turned round, a condition or one of its operands
+  made always true or always false, a number raised or lowered by one, an operator swapped, a statement dropped. 1,190
+  fail the unit tests of those four files, 64 of them by never ending. The other 102:
+  - **3 matter only when the machine is out of memory.** They drop the check that the marked copy got its claim. It is
+    a twelfth of the claim that the refused tree has just given back, so it can fail only when another thread has taken
+    that one and no memory is left.
+  - **99 give the same answers.** Some only spend time or memory: a second look at a text that was read, a tie flag
+    whose search finds the same mode, a bisection that cuts at a third, a claim or a buffer a little larger. Some set
+    what is not read again, as a first value that the first run replaces, or a status no caller takes. Some change what
+    decides nothing, as the digit after a DEL of the text's own, which may be any but `1`, or the length of a marked
+    escape in a string that is refused either way. The rest drop a check for what can't happen, as a member without a
+    key. Beside the tests, all 99 were compared with the port on about 40,000 arrays, 1.4 million documents and 260,000
+    calls of the AI module's functions, and each gave the port's results.
+- **What the marks touch.** A document's strings pass through the marks only when bayan refuses it, so a surrogate pair
+  has to stand beside a lone surrogate to be tested there. `tests/json.tcyr` reads each of the 65,536 code units, and the
+  49 pairs of the units at the surrogates' edges, in a field beside one, against UTF-8's definition. It puts every
+  string of one to three of sixteen pieces (letters, digits, escapes, a DEL, bytes that are not UTF-8), 4,368 of them,
+  there too, and the 2,459 that are not text in a skipped member as well. It holds the length of a UTF-8 character to the
+  same definition on every first and second byte.
+- **Static data and size.** The compiler drops constant data no code reaches, too, so with `[build] dce`:
+
+  | Program | 2.0.2 | 2.0.3 |
+  |---|---|---|
+  | `src/main.cyr`, the skeleton | 407,872 B | 16,896 B |
+  | `docs/examples/quick_start.cyr` | 612,312 B | 88,336 B |
+  | `docs/examples/hypothesis.cyr` | 681,976 B | 210,264 B |
+  | `docs/examples/markov.cyr` | 595,968 B | 70,960 B |
+  | `docs/examples/monte_carlo.cyr` | 612,336 B | 113,264 B |
+  | `docs/examples/ai_query.cyr`, with sandhi | 1,628,184 B | 122,392 B |
+- **Speed:** [`benchmarks-rust-v-cyrius.md`](../benchmarks-rust-v-cyrius.md), its 2.0.3 section.

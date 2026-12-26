@@ -920,90 +920,27 @@ JSON_ENUMS = {
 }
 
 
-class BayanRefusal(Exception):
-    pass
-
-
-def bayan_refusal(doc: bytes):
-    """Why bayan 1.11.1 refuses a whole document that serde_json reads: a duplicate key in any object (keys compared
-    decoded), nesting past 128 levels, or a lone surrogate escape in any string; None when there is none of these.
-    Only meaningful on a document serde_json accepted, which is well formed."""
-    b, n = doc, len(doc)
-    pos = [0]
-
-    def ws():
-        while pos[0] < n and b[pos[0]] in JSON_WS:
-            pos[0] += 1
-
-    def hexval(at):
-        return int(b[at:at + 4], 16)
-
-    def string() -> bytes:
-        pos[0] += 1
-        out = bytearray()
-        while True:
-            c = b[pos[0]]
-            pos[0] += 1
-            if c == 0x22:
-                return bytes(out)
-            if c != 0x5C:
-                out.append(c)
-                continue
-            e = b[pos[0]]
-            pos[0] += 1
-            if e != 0x75:
-                out.append({0x62: 8, 0x66: 12, 0x6E: 10, 0x72: 13, 0x74: 9}.get(e, e))
-                continue
-            cp = hexval(pos[0])
-            pos[0] += 4
-            if 0xDC00 <= cp <= 0xDFFF:
-                raise BayanRefusal("a lone low surrogate")
-            if 0xD800 <= cp <= 0xDBFF:
-                if b[pos[0]:pos[0] + 2] != b"\\u" or not 0xDC00 <= hexval(pos[0] + 2) <= 0xDFFF:
-                    raise BayanRefusal("a lone high surrogate")
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (hexval(pos[0] + 2) - 0xDC00)
-                pos[0] += 6
-            out += chr(cp).encode("utf-8", "surrogatepass")
-
-    def value(depth):
-        ws()
-        c = b[pos[0]]
-        if c in (0x5B, 0x7B):
-            if depth + 1 > 128:
-                raise BayanRefusal("nesting past 128 levels")
-            close = 0x5D if c == 0x5B else 0x7D
-            pos[0] += 1
-            keys = set()
-            ws()
-            if b[pos[0]] == close:
-                pos[0] += 1
-                return
-            while True:
-                if c == 0x7B:
-                    ws()
-                    key = string()
-                    if key in keys:
-                        raise BayanRefusal("a duplicate key")
-                    keys.add(key)
-                    ws()
-                    pos[0] += 1                      # the colon
-                value(depth + 1)
-                ws()
-                d = b[pos[0]]
-                pos[0] += 1
-                if d == close:
-                    return
+def nested_too_deep(doc: bytes) -> bool:
+    """Whether a document holds more than 128 containers open at once, which bayan refuses anywhere and serde_json only
+    in a member it reads. Only meaningful on a document serde_json accepted, which is well formed."""
+    depth = deepest = i = 0
+    in_string = False
+    while i < len(doc):
+        c = doc[i]
+        if in_string:
+            if c == 0x5C:
+                i += 1                               # the escaped byte, a quote among them
+            elif c == 0x22:
+                in_string = False
         elif c == 0x22:
-            string()
-        else:
-            while pos[0] < n and b[pos[0]] not in b",]} \t\n\r":
-                pos[0] += 1
-
-    try:
-        value(0)
-    except BayanRefusal as r:
-        return str(r)
-    return None
+            in_string = True
+        elif c in b"[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif c in b"]}":
+            depth -= 1
+        i += 1
+    return deepest > 128
 
 
 def pct_bytes(x: bytes) -> str:
@@ -1118,7 +1055,7 @@ def serde_read(ty: str, doc: bytes):
 
 def check_json(rows):
     """The failures, the per-function counts, and the mapped rows: those serde_json reads only by skipping a member
-    unchecked, which bayan refuses whole (ADR 007 row 16)."""
+    nested past 128 levels, which bayan refuses whole (ADR 007 row 16)."""
     failures, by_fn, mapped = [], {}, []
     for fn, _cls, ins, outs, raw in rows:
         stat = by_fn.setdefault(fn, [0, 0])
@@ -1142,11 +1079,9 @@ def check_json(rows):
         stat[0 if ok else 1] += 1
         if not ok:
             failures.append(f"json: {fn}({doc[:80]!r}) recorded {outs[:6]}, modelled {want[:6]}")
-        if want != ["E:Deserialize"]:
-            why = bayan_refusal(doc)
-            if why is not None:
-                mapped.append(f"{fn}\t{raw}\tE:Deserialize\tserde_json reads it, skipping a member unchecked; bayan "
-                              f"refuses the whole document: {why} (ADR 007 row 16)")
+        if want != ["E:Deserialize"] and nested_too_deep(doc):
+            mapped.append(f"{fn}\t{raw}\tE:Deserialize\tserde_json reads it, skipping a member unchecked; bayan "
+                          "refuses the whole document: nesting past 128 levels (ADR 007 row 16)")
     return failures, by_fn, mapped
 
 
@@ -5521,7 +5456,7 @@ MC = {
 # ── soorat (M7 part a): 1.3.0's integration/soorat.rs ──
 
 def so_min(x, y):
-    """The port's `f64::min` (src/mathx.cyr's `_pmn_min`): a NaN operand yields the other; equal operands give y."""
+    """Rust's `f64::min`, as the port's (the stdlib's `f64_min`): a NaN operand yields the other; equal operands give y."""
     if x != x:
         return y
     if y != y:
@@ -5996,9 +5931,9 @@ def main(argv):
             elif not map_path.exists():
                 failures.append(f"{map_path.name} missing (run with --write-cr)")
             elif map_path.read_text(encoding="utf-8") != text:
-                failures.append(f"{map_path.name} differs from what the bayan model gives")
+                failures.append(f"{map_path.name} differs from what the nesting model gives")
             else:
-                print(f"  {map_path.name}: {len(mapped)} rows, as the bayan model gives")
+                print(f"  {map_path.name}: {len(mapped)} rows, as the nesting model gives")
         if module == "combinatorics":
             f, by_fn, crs = check_combinatorics(rows)
             failures.extend(f)

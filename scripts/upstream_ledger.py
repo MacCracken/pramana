@@ -12,8 +12,8 @@ table, "**Also filed at step 10**", lists requests with no stand-in (a coding ru
 1. every `UPSTREAM(Ln)` note in `src/` names a row of the ledger that is not closed;
 2. every open row whose stand-in file exists carries at least one `UPSTREAM(Ln)` note in that file, so temporary
    code is always marked;
-3. every request an open row names exists, at `<parent>/<repo>/<path>`, and so does every request in the block after
-   the table. The upstream repos are siblings of this one; where a sibling isn't checked out, as on CI, its requests
+3. every request a row names exists, at `<parent>/<repo>/<path>`, and so does every request in the block after the
+   table. The upstream repos are siblings of this one; where a sibling isn't checked out, as on CI, its requests
    are reported as unverified, not failed;
 4. no row is listed twice, and a closed row has no notes left in `src/`.
 
@@ -95,6 +95,8 @@ def main():
             fails.append(f"{where[0]}: UPSTREAM({rid}) is left over: the row is closed")
 
     for rid, row in sorted(rows.items(), key=lambda kv: int(kv[0][1:])):
+        for req in row["requests"]:
+            request_exists(req, unverifiable, fails, rid)
         if row["status"] != "open":
             continue
         for f in row["standins"]:
@@ -103,8 +105,6 @@ def main():
                 fails.append(f"{f} exists but carries no UPSTREAM({rid}) note")
         if not row["requests"]:
             fails.append(f"{rid} is open but names no upstream request")
-        for req in row["requests"]:
-            request_exists(req, unverifiable, fails, rid)
     for req in others:
         request_exists(req, unverifiable, fails, "also filed")
 

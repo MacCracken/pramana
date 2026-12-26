@@ -1,9 +1,9 @@
 # json.tcyr — the JSON core (M1 parts d3a, d3b and d4; port plan D5, §8.3 and §8.5).
 #
 # tests/parity.tcyr replays serde_json's own verdicts and text on every reader and writer (tests/golden/json.tsv).
-# These tests name what the core does on its own: the pre-pass's rewrites, the document's claims on every path, the
-# arena's growth past its first claim, the readers' and writers' caller-error codes, the error codec's refusals, round
-# trips of seeded values, and soaks that leave the heap where they found it.
+# These tests name what the core does on its own: the numbers and strings it takes and refuses, the document's claims on
+# every path, the arena's growth past its first claim, the readers' and writers' caller-error codes, the error codec's
+# refusals, round trips of seeded values, and soaks that leave the heap where they found it.
 
 include "tests/lib.cyr"
 
@@ -17,14 +17,34 @@ fn text(s: cstring): i64 {
     return n;
 }
 
-# 1 when the pre-pass turns `src` into `want`.
-fn lifts_to(src: cstring, want: cstring): i64 {
-    var n = text(src);
-    var out[128];
-    var m = _pmn_json_lift(g_buf, n, &out, 128);
-    if (m != strlen(want)) { return 0; }
-    if (memeq(&out, want, m) != 1) { return 0; }
-    return 1;
+# The f64 that the C string s holds as a document, as its bits; a value no test wants when it doesn't read.
+fn reads_as(s: cstring): i64 {
+    var r[8];
+    store64(&r, 0x7FF8DEADDEADDEAD);
+    var e = open(s);
+    if (e == PMN_ERR_NONE) { e = _pmn_json_f64(_pmn_json_root(g_doc), &r); }
+    if (e != PMN_ERR_NONE) { store64(&r, 0x7FF8DEADDEADDEAD); }
+    return load64(&r);
+}
+
+# Opens the document "(the n bytes at p)" with a `z` before and after them, as g_doc; the error code.
+fn open_string(p, n): i64 {
+    _pmn_json_close(g_doc);
+    store8(g_buf, 34);
+    store8(g_buf + 1, 122);
+    memcpy(g_buf + 2, p, n);
+    store8(g_buf + 2 + n, 122);
+    store8(g_buf + 3 + n, 34);
+    return _pmn_json_open(g_doc, g_buf, n + 4);
+}
+
+# What becomes of the open document: 0 when its string can be read, 1 when it opened and the string refuses, 2 when it
+# didn't open (e is the open's code).
+fn verdict(e): i64 {
+    if (e != PMN_ERR_NONE) { return 2; }
+    var r[16];
+    if (_pmn_json_str(_pmn_json_root(g_doc), &r) != PMN_ERR_NONE) { return 1; }
+    return 0;
 }
 
 # Opens the C string s as g_doc; the error code.
@@ -32,6 +52,137 @@ fn open(s: cstring): i64 {
     _pmn_json_close(g_doc);
     var n = text(s);
     return _pmn_json_open(g_doc, g_buf, n);
+}
+
+# Appends the C string s to the n bytes in g_buf; the length now.
+fn put(n, s: cstring): i64 {
+    var k = strlen(s);
+    memcpy(g_buf + n, s, k);
+    return n + k;
+}
+
+# Opens {"zz":"(z)","mean":"(a)"}, for a type whose one field is `mean`, as g_doc and reads that field into out (its
+# pointer and its length); the code of the first step that refuses.
+fn field_beside(z: cstring, a: cstring, out): i64 {
+    _pmn_json_close(g_doc);
+    var n = put(put(text("{\"zz\":\""), z), "\",\"mean\":\"");
+    n = put(put(n, a), "\"}");
+    var e = _pmn_json_open(g_doc, g_buf, n);
+    if (e != PMN_ERR_NONE) { return e; }
+    var names[8];
+    var slot[8];
+    store64(&names, "mean");
+    e = _pmn_json_struct(_pmn_json_root(g_doc), &names, 1, &slot);
+    if (e != PMN_ERR_NONE) { return e; }
+    return _pmn_json_str(load64(&slot), out);
+}
+
+# 1 when a, read in a field beside a skipped lone surrogate, is the text want[0, n).
+fn beside_lone(a: cstring, want: cstring, n): i64 {
+    var r[16];
+    if (field_beside("\\ud800", a, &r) != PMN_ERR_NONE || load64(&r + 8) != n) { return 0; }
+    return memeq(load64(&r), want, n);
+}
+
+# 1 when z is not text, but JSON: a document that holds it in a member no field takes is read, and one that holds it in
+# a field opens, and refuses where the field is read.
+fn only_skipped(z: cstring): i64 {
+    var r[16];
+    if (field_beside(z, "x", &r) != PMN_ERR_NONE) { return 0; }
+    if (load64(&r + 8) != 1 || load8(load64(&r)) != 120) { return 0; }
+    if (field_beside("\\ud800", z, &r) != PMN_ERR_DESERIALIZE) { return 0; }
+    if (_pmn_json_root(g_doc) == 0) { return 0; }
+    return 1;
+}
+
+# The escape \uXXXX of the code unit u to p, with uppercase digits when upper is 1, and a NUL after it.
+fn escape_of(p, u, upper): i64 {
+    var digits = "0123456789abcdef";
+    if (upper == 1) { digits = "0123456789ABCDEF"; }
+    store8(p, 92);
+    store8(p + 1, 117);
+    for (var i = 0; i < 4; i = i + 1) { store8(p + 2 + i, load8(digits + ((u >> (12 - 4 * i)) & 15))); }
+    store8(p + 6, 0);
+    return 6;
+}
+
+# The UTF-8 form of the character cp to p, by its definition; its length.
+fn utf8_of(p, cp): i64 {
+    if (cp < 0x80) {
+        store8(p, cp);
+        return 1;
+    }
+    var n = 2;
+    var lead = 0xC0;
+    if (cp >= 0x800) {
+        n = 3;
+        lead = 0xE0;
+    }
+    if (cp >= 0x10000) {
+        n = 4;
+        lead = 0xF0;
+    }
+    for (var i = n - 1; i > 0; i = i - 1) {
+        store8(p + i, 0x80 | (cp & 0x3F));
+        cp = cp >> 6;
+    }
+    store8(p, lead | cp);
+    return n;
+}
+
+# The length of the character that the four bytes at p begin with, or 0 for none, by the definition of UTF-8: what the
+# bytes decode to is a character, and one that no shorter form holds.
+fn utf8_defined(p): i64 {
+    var c = load8(p);
+    if (c < 0x80) { return 1; }
+    var n = 0;
+    var cp = 0;
+    var least = 0;
+    if (c >> 5 == 6) {
+        n = 2;
+        cp = c & 31;
+        least = 0x80;
+    }
+    if (c >> 4 == 14) {
+        n = 3;
+        cp = c & 15;
+        least = 0x800;
+    }
+    if (c >> 3 == 30) {
+        n = 4;
+        cp = c & 7;
+        least = 0x10000;
+    }
+    for (var i = 1; i < n; i = i + 1) {
+        c = load8(p + i);
+        if (c >> 6 != 2) { return 0; }
+        cp = (cp << 6) | (c & 63);
+    }
+    if (cp < least || cp > 0x10FFFF || cp >> 11 == 27) { return 0; }
+    return n;
+}
+
+# Piece k of the strings put together: what the document holds, and the text it is, 0 for none by itself.
+fn piece(raw, said, k, r: cstring, s): i64 {
+    store64(raw + k * 8, r);
+    store64(said + k * 8, s);
+    return 0;
+}
+
+# Appends the C string s to the n bytes at p, and a NUL; the length now.
+fn append(p, n, s): i64 {
+    var k = strlen(s);
+    memcpy(p + n, s, k + 1);
+    return n + k;
+}
+
+# The bytes of the pool's largest slot.
+fn largest_slot(): i64 {
+    var most = 0;
+    for (var i = 0; i < _PMN_POOL_SLOTS; i = i + 1) {
+        if (_pmn_pool_cap[i] > most) { most = _pmn_pool_cap[i]; }
+    }
+    return most;
 }
 
 var g_rng = 0x9E3779B97F4A7C15;
@@ -98,35 +249,25 @@ fn main() {
     var w[8];
     var sv[16];
 
-    test_group("the pre-pass rewrites numbers as serde_json reads them");
-    assert(lifts_to("-0", "-0.0") == 1, "-0 becomes -0.0");
-    assert(lifts_to("[-1,-25]", "[-1.0,-25.0]") == 1, "a negative integer becomes a float");
-    assert(lifts_to("9223372036854775807", "9223372036854775807") == 1, "i64::MAX stays");
-    assert(lifts_to("9223372036854775808", "-9223372036854775808") == 1, "2^63 becomes its bits as an i64");
-    assert(lifts_to("18446744073709551615", "-1") == 1, "u64::MAX becomes -1");
-    assert(lifts_to("18446744073709551616", "18446744073709551616.0") == 1, "2^64 becomes a float");
-    assert(lifts_to("[1.5,-2e3,01,-]", "[1.5,-2e3,01,-]") == 1, "a float, and what isn't an integer, stay");
-    assert(lifts_to("{\"-1\":\"a\\\"-1\"}", "{\"-1\":\"a\\\"-1\"}") == 1, "nothing inside a string changes");
-    var ctl = text("\"ab\"");
-    store8(g_buf + 2, 1);
-    var o1[40];
-    assert_eq(_pmn_json_lift(g_buf, ctl, &o1, 2 * ctl + 32), 0 - 1, "a raw control byte in a string refuses");
-    var big = text("[1,2,3,4,5,6,7,8,9]");
-    assert_eq(_pmn_json_lift(g_buf, big, &o1, 16), 0 - 2, "a destination too small is -2, not an overrun");
-    # 2.0.1 (ledger L16): the stdlib's parser cuts an exponent past 6 significant digits, so the pre-pass rewrites it.
-    assert(lifts_to("1e0000001", "1e0000001") == 1, "an exponent's leading zeros don't count: it stays");
-    assert(lifts_to("1e999999", "1e999999") == 1, "6 digits stay (the parser reads them)");
-    assert(lifts_to("2.5e1000000", "1e400") == 1, "past 10^400: 1e400, bayan's ∞, out of range for a reader");
-    assert(lifts_to("[-2.5e-1000000]", "[-0.0]") == 1, "below 10^-400: a signed zero, as serde_json reads it");
-    assert(lifts_to("0.0e9999999", "0.0") == 1, "a zero mantissa is zero whatever the exponent");
-    assert(lifts_to("-0e1234567", "-0.0") == 1, "with its sign");
-    assert(lifts_to("1e99999999999999999999", "1e400") == 1, "an exponent past 18 digits");
-    assert(lifts_to("1E-99999999999999999999", "0.0") == 1, "and past it the other way");
-    assert(lifts_to("1.e1000000", "1.e1000000") == 1, "not JSON (no fraction digit): left for bayan to refuse");
-    var lz = 1;
+    test_group("numbers as serde_json reads them");
+    assert_eq(reads_as("-0"), 0x8000000000000000, "-0 is -0.0");
+    assert_eq(reads_as("-25"), 0xC039000000000000, "a negative integer");
+    assert_eq(reads_as("9223372036854775807"), 0x43E0000000000000, "i64::MAX, rounded to 2^63");
+    assert_eq(reads_as("9223372036854776833"), 0x43E0000000000001, "2^63 + 1025, past the tie: 2^63 + 2048");
+    assert_eq(reads_as("9223372036854776832"), 0x43E0000000000000, "2^63 + 1024, the tie: to the even 2^63");
+    assert_eq(reads_as("18446744073709551616"), 0x43F0000000000000, "2^64, past a u64, a float");
+    assert_eq(reads_as("1e999999"), 0x7FF8DEADDEADDEAD, "past 10^308: out of range for a reader");
+    assert_eq(reads_as("-2.5e-1000000"), 0x8000000000000000, "below 10^-324: a signed zero");
+    assert_eq(reads_as("0.0e9999999"), 0, "a zero mantissa is zero whatever the exponent");
+    assert_eq(reads_as("-0e1234567"), 0x8000000000000000, "with its sign");
+    assert_eq(reads_as("1e99999999999999999999"), 0x7FF8DEADDEADDEAD, "an exponent past 18 digits");
+    assert_eq(reads_as("1E-99999999999999999999"), 0, "and past it the other way");
+    assert_eq(open("1.e1000000"), PMN_ERR_DESERIALIZE, "no fraction digit: not JSON");
+    assert_eq(open("[01]"), PMN_ERR_DESERIALIZE, "a leading zero: not JSON");
+    # 2.0.1: an exponent of 7 or more digits, exact however long the digits before it.
     store8(g_buf, 48);
     store8(g_buf + 1, 46);
-    lz = 2;
+    var lz = 2;
     for (var zi = 0; zi < 999700; zi = zi + 1) {
         store8(g_buf + lz, 48);
         lz = lz + 1;
@@ -137,7 +278,7 @@ fn main() {
     assert_eq(_pmn_json_open(g_doc, g_buf, lz), PMN_ERR_NONE, "0.(999,700 zeros)1e1000000 opens");
     var wz[8];
     assert_eq(_pmn_json_f64(_pmn_json_root(g_doc), &wz), PMN_ERR_NONE, "and reads");
-    assert_eq(load64(&wz), 0x7E031CFD3999F7B0, "exactly 1e299 (it read 0.0)");
+    assert_eq(load64(&wz), 0x7E031CFD3999F7B0, "exactly 1e299");
     store8(g_buf, 49);
     lz = 1;
     for (var zj = 0; zj < 999700; zj = zj + 1) {
@@ -148,7 +289,7 @@ fn main() {
     lz = lz + 9;
     _pmn_json_close(g_doc);
     assert_eq(_pmn_json_open(g_doc, g_buf, lz), PMN_ERR_NONE, "1(999,700 zeros)e-1000000 opens");
-    assert_eq(_pmn_json_f64(_pmn_json_root(g_doc), &wz), PMN_ERR_NONE, "and reads (it was refused)");
+    assert_eq(_pmn_json_f64(_pmn_json_root(g_doc), &wz), PMN_ERR_NONE, "and reads");
     assert_eq(load64(&wz), 0x01A56E1FC2F8F359, "exactly 1e-300");
     _pmn_json_close(g_doc);
 
@@ -168,55 +309,75 @@ fn main() {
     assert_eq(_pmn_scratch_claimed(), 0, "and holds nothing");
     assert_eq(_pmn_json_open(g_doc, g_buf, 0), PMN_ERR_DESERIALIZE, "an empty document refuses");
     assert_eq(_pmn_json_open(g_doc, 0, 5), PMN_ERR_INVALID_PARAMETER, "a null text is the caller's error");
+    assert_eq(_pmn_json_open(g_doc, 0, 1), PMN_ERR_INVALID_PARAMETER, "at any length");
     assert_eq(_pmn_json_open(0, g_buf, 5), PMN_ERR_INVALID_PARAMETER, "so is a null document");
-    assert_eq(_pmn_json_open(g_doc, g_buf, 2 * VEC_CAP_MAX), PMN_ERR_OUT_OF_MEMORY,
-        "a document long enough to overflow bayan's arrays is refused unread (ledger L13)");
+    assert_eq(_pmn_json_open(g_doc, g_buf, 0 - 1), PMN_ERR_INVALID_PARAMETER, "and a negative length");
+    assert_eq(_pmn_json_open(g_doc, 0, 0), PMN_ERR_DESERIALIZE, "no bytes at no address are an empty text: not JSON");
+    assert_eq(_pmn_json_open(g_doc, g_buf, 0x7FFFFFFFFFFFFFFF), PMN_ERR_OUT_OF_MEMORY,
+      "a length no arena can be sized for is refused unread");
     assert_eq(_pmn_scratch_claimed(), 0, "nothing claimed by any refusal");
+    # A document that didn't open has no root and no slot, whatever was in its storage, and what lies around it stays.
+    var dw: i64[16];
+    var held = 0;
+    var fill = 0x0303030303030303;
+    for (var dc = 0; dc < 4; dc = dc + 1) {
+        for (var di0 = 0; di0 < 16; di0 = di0 + 1) { dw[di0] = fill; }
+        var de = PMN_ERR_NONE;
+        if (dc == 0) { de = _pmn_json_open(&dw + 16, 0, 5); }
+        if (dc == 1) { de = _pmn_json_open(&dw + 16, g_buf, 0 - 1); }
+        if (dc == 2) { de = _pmn_json_open(&dw + 16, "[1,", 3); }
+        if (dc == 3) { de = _pmn_json_open(&dw + 16, "[1,", 1 << 50); }
+        if (dc == 3) { assert_eq(de, PMN_ERR_OUT_OF_MEMORY, "a length whose arena no machine has is refused unread"); }
+        if (de == PMN_ERR_NONE) { held = held + 1; }
+        if (_pmn_json_root(&dw + 16) != 0 || dw[3] != 0 || dw[4] != 0 - 1) { held = held + 1; }
+        if (dw[0] != fill || dw[1] != fill || dw[14] != fill || dw[15] != fill) { held = held + 1; }
+    }
+    assert_eq(held, 0, "a refused document holds nothing, and its storage alone was written to");
 
-    test_group("the size guard keeps bayan's arrays under VEC_CAP_MAX (ledger L13)");
-    # vec_push_a ends the process ("vec: capacity overflow") one element past VEC_CAP_MAX, and bayan pushes every array
-    # element through it. Lowered to 64, the guard must refuse a document that could hold 65 elements, unread.
+    test_group("an array past the stdlib's bound on a vec is refused, not an abort");
+    # An array holds VEC_CAP_MAX elements at most, and an object as many members. The bound is a global that a program
+    # may lower: at 64, 64 elements read and 65 don't, and at 100, no power of two, 100 and 101.
     var cap_saved = VEC_CAP_MAX;
-    VEC_CAP_MAX = 64;
     var zn = 0;
-    store8(g_buf, 91);
-    zn = 1;
-    for (var z = 0; z < 65; z = z + 1) {
-        if (z > 0) {
-            store8(g_buf + zn, 44);
-            zn = zn + 1;
+    var caps[16];
+    store64(&caps, 64);
+    store64(&caps + 8, 100);
+    for (var q = 0; q < 2; q = q + 1) {
+        VEC_CAP_MAX = load64(&caps + q * 8);
+        for (var over = 0; over < 2; over = over + 1) {
+            store8(g_buf, 91);
+            zn = 1;
+            for (var z = 0; z < VEC_CAP_MAX + over; z = z + 1) {
+                if (z > 0) {
+                    store8(g_buf + zn, 44);
+                    zn = zn + 1;
+                }
+                store8(g_buf + zn, 48);
+                zn = zn + 1;
+            }
+            store8(g_buf + zn, 93);
+            _pmn_json_close(g_doc);
+            var oe = _pmn_json_open(g_doc, g_buf, zn + 1);
+            if (over == 0) {
+                assert_eq(oe, PMN_ERR_NONE, "as many elements as the bound: read");
+                assert_eq(_pmn_json_arr_len(_pmn_json_root(g_doc)), VEC_CAP_MAX, "all of them");
+            } else {
+                assert_eq(oe, PMN_ERR_OUT_OF_MEMORY, "one more: out of memory");
+            }
         }
-        store8(g_buf + zn, 48);
-        zn = zn + 1;
     }
-    store8(g_buf + zn, 93);
-    zn = zn + 1;
-    assert_eq(_pmn_json_open(g_doc, g_buf, zn), PMN_ERR_OUT_OF_MEMORY, "65 elements: refused, not aborted");
-    store8(g_buf + 126, 93);
-    assert_eq(_pmn_json_open(g_doc, g_buf, 127), PMN_ERR_NONE, "127 bytes, 63 elements: read");
-    assert_eq(_pmn_json_arr_len(_pmn_json_root(g_doc)), 63, "all 63");
-    _pmn_json_close(g_doc);
-    # 2.0.1: a cap that isn't 16·2^k. At 100 a vec still can't pass 64 (64 → 128 > 100 aborts), so the guard is the
-    # same as at 64; before, it took documents up to 199 bytes, and 70 elements ended the process.
-    VEC_CAP_MAX = 100;
-    zn = 1;
-    for (var z2 = 0; z2 < 70; z2 = z2 + 1) {
-        if (z2 > 0) {
-            store8(g_buf + zn, 44);
-            zn = zn + 1;
-        }
-        store8(g_buf + zn, 48);
-        zn = zn + 1;
-    }
-    store8(g_buf + zn, 93);
-    zn = zn + 1;
-    assert_eq(_pmn_json_open(g_doc, g_buf, zn), PMN_ERR_OUT_OF_MEMORY, "cap 100, 70 elements: refused, not aborted");
-    store8(g_buf + 126, 93);
-    assert_eq(_pmn_json_open(g_doc, g_buf, 127), PMN_ERR_NONE, "cap 100, 63 elements: read");
-    _pmn_json_close(g_doc);
-    VEC_CAP_MAX = 10;
-    assert_eq(_pmn_json_open(g_doc, g_buf, 127), PMN_ERR_OUT_OF_MEMORY, "cap 10: a vec still holds 16, so 31 bytes");
+    VEC_CAP_MAX = 4;
+    assert_eq(open("{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5}"), PMN_ERR_OUT_OF_MEMORY, "an object past it, too");
     VEC_CAP_MAX = cap_saved;
+    assert_eq(_pmn_scratch_claimed(), 0, "nothing claimed by any of them");
+    # What tells such a refusal from the text's: the error bayan recorded.
+    var ps[_JP_STATE_SIZE];
+    memset(&ps, 0, _JP_STATE_SIZE);
+    assert_eq(_pmn_json_starved(&ps), 0, "no error recorded is no want of memory");
+    store64(&ps + 24, "null source");
+    assert_eq(_pmn_json_starved(&ps), 0, "nor is a shorter one");
+    store64(&ps + 24, "out of memory");
+    assert_eq(_pmn_json_starved(&ps), 1, "bayan's shortest that is");
 
     test_group("the arena doubles past its first claim");
     var n = 0;
@@ -233,7 +394,7 @@ fn main() {
     }
     store8(g_buf + n, 93);
     n = n + 1;
-    assert_eq(_pmn_json_open(g_doc, g_buf, n), PMN_ERR_NONE, "20,000 empty arrays: 64 times the text, past 24");
+    assert_eq(_pmn_json_open(g_doc, g_buf, n), PMN_ERR_NONE, "20,000 empty arrays: past 24 times the text");
     assert_eq(_pmn_json_arr_len(_pmn_json_root(g_doc)), 20000, "all 20,000 read");
     assert_eq(_pmn_scratch_claimed(), 0, "a claim over 1 MiB holds no slot");
     _pmn_json_close(g_doc);
@@ -279,11 +440,11 @@ fn main() {
     assert_eq(_pmn_json_str(_pmn_json_root(g_doc), &sv), PMN_ERR_NONE, "escapes decode");
     var sp = load64(&sv);
     assert(load64(&sv + 8) == 3 && load8(sp) == 0xC3 && load8(sp + 1) == 0xA9 && load8(sp + 2) == 0,
-        "to UTF-8, a NUL kept");
+      "to UTF-8, a NUL kept");
     var bn = text("\"a?b\"");
     store8(g_buf + 2, 0xFF);
     _pmn_json_close(g_doc);
-    assert_eq(_pmn_json_open(g_doc, g_buf, bn), PMN_ERR_NONE, "bayan reads a string that is not UTF-8");
+    assert_eq(_pmn_json_open(g_doc, g_buf, bn), PMN_ERR_NONE, "a document with a string that is not UTF-8 opens");
     assert_eq(_pmn_json_str(_pmn_json_root(g_doc), &sv), PMN_ERR_DESERIALIZE, "invalid UTF-8 refuses when read");
     var on = text("\"??\"");
     store8(g_buf + 1, 0xC0);
@@ -291,6 +452,317 @@ fn main() {
     _pmn_json_close(g_doc);
     assert_eq(_pmn_json_open(g_doc, g_buf, on), PMN_ERR_NONE, "and one with an overlong form");
     assert_eq(_pmn_json_str(_pmn_json_root(g_doc), &sv), PMN_ERR_DESERIALIZE, "so does an overlong form");
+
+    test_group("a string that is not text: read past where it is skipped, refused where it is read");
+    # Each case is the bytes between two `z`s in a string. The expected verdicts are Rust's: `str::from_utf8` for raw
+    # bytes, and serde_json's surrogate rules for escapes.
+    var cs[16];
+    store64(&cs, 0xBFBFEF);                                  # U+FFFF
+    assert_eq(verdict(open_string(&cs, 3)), 0, "EF BF BF is text");
+    store64(&cs, 0xBFBFEE);
+    assert_eq(verdict(open_string(&cs, 3)), 0, "EE BF BF is text");
+    store64(&cs, 0x80A0E0);
+    assert_eq(verdict(open_string(&cs, 3)), 0, "E0 A0 80, the least of three bytes");
+    store64(&cs, 0x809FE0);
+    assert_eq(verdict(open_string(&cs, 3)), 1, "E0 9F 80, overlong");
+    store64(&cs, 0xBF9FED);
+    assert_eq(verdict(open_string(&cs, 3)), 0, "ED 9F BF, U+D7FF");
+    store64(&cs, 0x80A0ED);
+    assert_eq(verdict(open_string(&cs, 3)), 1, "ED A0 80, a surrogate");
+    store64(&cs, 0x808090F0);
+    assert_eq(verdict(open_string(&cs, 4)), 0, "F0 90 80 80, U+10000");
+    store64(&cs, 0x80808FF0);
+    assert_eq(verdict(open_string(&cs, 4)), 1, "F0 8F 80 80, overlong");
+    store64(&cs, 0xBFBF8FF4);
+    assert_eq(verdict(open_string(&cs, 4)), 0, "F4 8F BF BF, U+10FFFF");
+    store64(&cs, 0x808090F4);
+    assert_eq(verdict(open_string(&cs, 4)), 1, "F4 90 80 80, past it");
+    store64(&cs, 0x808080F5);
+    assert_eq(verdict(open_string(&cs, 4)), 1, "F5 begins nothing");
+    store64(&cs, 0x80C1);
+    assert_eq(verdict(open_string(&cs, 2)), 1, "C1 80, overlong");
+    store64(&cs, 0x80C2);
+    assert_eq(verdict(open_string(&cs, 2)), 0, "C2 80, U+0080");
+    store64(&cs, 0xC0C2);
+    assert_eq(verdict(open_string(&cs, 2)), 1, "C2 C0, no continuation");
+    store64(&cs, 0x7FE2);
+    assert_eq(verdict(open_string(&cs, 2)), 1, "E2 before a DEL");
+    store64(&cs, 0x80);
+    assert_eq(verdict(open_string(&cs, 1)), 1, "a continuation byte alone");
+    assert_eq(verdict(open_string("\\ud83d\\ude00", 12)), 0, "a surrogate pair is one character");
+    assert_eq(verdict(open_string("\\uD83D", 6)), 1, "a high surrogate alone");
+    assert_eq(verdict(open_string("\\ude00", 6)), 1, "a low one alone");
+    assert_eq(verdict(open_string("\\ud83d\\ud83d\\ude00", 18)), 1, "a high one before a pair");
+    assert_eq(verdict(open_string("\\ud83d\\u0041", 12)), 1, "a high one before another escape");
+    assert_eq(verdict(open_string("\\ud83d\\n", 8)), 1, "or before a short escape");
+    assert_eq(verdict(open_string("\\ude00\\ude00", 12)), 1, "two low ones");
+    assert_eq(verdict(open_string("\\ud83d\\ue000", 12)), 1, "a high one before the first unit past the low ones");
+    assert_eq(verdict(open_string("\\ud83d\\udfff", 12)), 0, "and before the last of them");
+    assert_eq(verdict(open_string("\\\\ud83d", 7)), 0, "after an escaped backslash it is five letters");
+    assert_eq(verdict(open_string("\\ud83g", 6)), 2, "a digit that is not hex refuses the document");
+    assert_eq(verdict(open_string("\\q\\ud83d", 8)), 2, "so does an escape JSON doesn't have");
+    # What is beside such a string is read as the text has it, a DEL (which the marks use) among it.
+    var mk = text("{\"zz\":\"?\",\"mean\":\"\\u007f0?1\\u007F1\",\"std_dev\":\"?\"}");
+    store8(g_buf + 7, 0xFF);
+    store8(g_buf + 25, 0x7F);
+    store8(g_buf + 47, 0x7F);
+    _pmn_json_close(g_doc);
+    assert_eq(_pmn_json_open(g_doc, g_buf, mk), PMN_ERR_NONE, "a skipped string that is not UTF-8, and DELs beside it");
+    var mn[16];
+    store64(&mn, "mean");
+    store64(&mn + 8, "std_dev");
+    var ml[16];
+    assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &mn, 2, &ml), PMN_ERR_NONE, "its fields");
+    assert_eq(_pmn_json_str(load64(&ml), &sv), PMN_ERR_NONE, "the first reads");
+    assert(load64(&sv + 8) == 6 && memeq(load64(&sv), "\x7f0\x7f1\x7f1", 6) == 1,
+      "a DEL and 0, a DEL and 1 twice, kept");
+    assert_eq(_pmn_json_str(load64(&ml + 8), &sv), PMN_ERR_NONE, "the second too");
+    assert(load64(&sv + 8) == 1 && load8(load64(&sv)) == 0x7F, "one DEL");
+    var bk = text("{\"zz\":\"?\",\"m?\":0,\"mean\":1,\"std_dev\":2}");
+    store8(g_buf + 7, 0xFF);
+    store8(g_buf + 12, 0x7F);
+    _pmn_json_close(g_doc);
+    assert_eq(_pmn_json_open(g_doc, g_buf, bk), PMN_ERR_NONE, "a DEL in a key beside it");
+    assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &mn, 2, &ml), PMN_ERR_NONE, "a key like any other");
+    var ek = text("[\"\\\\ud83d\",\"\\ud83d\"]");
+    _pmn_json_close(g_doc);
+    assert_eq(_pmn_json_open(g_doc, g_buf, ek), PMN_ERR_NONE, "an escaped backslash before such letters, beside one");
+    assert_eq(_pmn_json_str(bayan_json_v_arr_get(_pmn_json_root(g_doc), 0), &sv), PMN_ERR_NONE, "the first is text");
+    assert(load64(&sv + 8) == 6 && memeq(load64(&sv), "\\ud83d", 6) == 1, "a backslash and five letters");
+    assert_eq(_pmn_json_str(bayan_json_v_arr_get(_pmn_json_root(g_doc), 1), &sv), PMN_ERR_DESERIALIZE,
+      "the second is not");
+    var nk = text("[?]");
+    store8(g_buf + 1, 0xFF);
+    _pmn_json_close(g_doc);
+    assert_eq(_pmn_json_open(g_doc, g_buf, nk), PMN_ERR_DESERIALIZE, "outside a string such a byte is no JSON");
+    assert_eq(_pmn_scratch_claimed(), 0, "and the copy is given back");
+
+    test_group("the text beside such a string is read as it stands");
+    # Each field is read in a document that also holds a lone surrogate, so that its text passes through the marks. The
+    # expected bytes are UTF-8's by hand, or by its definition above.
+    assert_eq(beside_lone("\\ud83d\\ude00", "\xf0\x9f\x98\x80", 4), 1, "a pair is U+1F600");
+    assert_eq(beside_lone("\\uD83D\\uDE00", "\xf0\x9f\x98\x80", 4), 1, "in capitals too");
+    assert_eq(beside_lone("\\ud800\\udc00", "\xf0\x90\x80\x80", 4), 1, "the first pair, U+10000");
+    assert_eq(beside_lone("\\udbff\\udfff", "\xf4\x8f\xbf\xbf", 4), 1, "and the last, U+10FFFF");
+    assert_eq(beside_lone("\\nd800", "\nd800", 5), 1, "another escape before such digits");
+    assert_eq(beside_lone("\\\\\\ud83d\\ude00", "\\\xf0\x9f\x98\x80", 5), 1, "a pair after an escaped backslash");
+    assert_eq(only_skipped("\\ud83dxudc00"), 1, "a high surrogate, then letters like a low one's");
+    assert_eq(only_skipped("\\ud83d\\tdc00"), 1, "or another escape and such digits");
+    assert_eq(only_skipped("\\ud83d\\ude00\\ud800"), 1, "a pair, then a high surrogate alone");
+    var ue[16];
+    var ub[8];
+    var r[16];
+    var off = 0;
+    for (var u = 0; u < 65536; u = u + 1) {
+        escape_of(&ue, u, u & 1);
+        if (u >> 11 == 27) {
+            off = off + 1 - only_skipped(&ue);
+        } else {
+            var ul = utf8_of(&ub, u);
+            off = off + 1 - beside_lone(&ue, &ub, ul);
+        }
+    }
+    assert_eq(off, 0, "every \\uXXXX is its character, but for the 2,048 surrogates");
+    # The code units at the edges of the two ranges, each before each: 1 a high surrogate, 2 a low one.
+    var eu: i64[7];
+    eu[0] = 0xD7FF;
+    eu[1] = 0xD800;
+    eu[2] = 0xD83D;
+    eu[3] = 0xDBFF;
+    eu[4] = 0xDC00;
+    eu[5] = 0xDFFF;
+    eu[6] = 0xE000;
+    var kinds = "0111220";
+    off = 0;
+    for (var a = 0; a < 7; a = a + 1) {
+        for (var b = 0; b < 7; b = b + 1) {
+            escape_of(&ue, eu[a], 0);
+            escape_of(&ue + 6, eu[b], 1);
+            var ka = load8(kinds + a);
+            var kb = load8(kinds + b);
+            var pl = 0;
+            if (ka == 48 && kb == 48) {
+                pl = utf8_of(&ub, eu[a]);
+                pl = pl + utf8_of(&ub + pl, eu[b]);
+            }
+            if (ka == 49 && kb == 50) {
+                pl = utf8_of(&ub, 0x10000 + ((eu[a] - 0xD800) << 10) + eu[b] - 0xDC00);
+            }
+            if (pl > 0) {
+                off = off + 1 - beside_lone(&ue, &ub, pl);
+            } else {
+                off = off + 1 - only_skipped(&ue);
+            }
+        }
+    }
+    assert_eq(off, 0, "of two escapes, a high surrogate and a low one are text, and two that are neither");
+    # Every string of one to three of these pieces, put together. A piece's text is known by itself, but for a high
+    # surrogate before a low one: that is U+1F600, and either one elsewhere is no text, like a byte that is not UTF-8's.
+    var raw: i64[16];
+    var said: i64[16];
+    piece(&raw, &said, 0, "a", "a");
+    piece(&raw, &said, 1, "0", "0");
+    piece(&raw, &said, 2, "1", "1");
+    piece(&raw, &said, 3, "u", "u");
+    piece(&raw, &said, 4, "dc00", "dc00");
+    piece(&raw, &said, 5, "\\\\", "\\");
+    piece(&raw, &said, 6, "\\\"", "\"");
+    piece(&raw, &said, 7, "\\n", "\n");
+    piece(&raw, &said, 8, "\\u0041", "A");
+    piece(&raw, &said, 9, "\\u007f", "\x7f");
+    piece(&raw, &said, 10, "\x7f", "\x7f");
+    piece(&raw, &said, 11, "\xc3\xa9", "\xc3\xa9");
+    piece(&raw, &said, 12, "\xff", 0);
+    piece(&raw, &said, 13, "\xc3", 0);
+    piece(&raw, &said, 14, "\\ud83d", 0);
+    piece(&raw, &said, 15, "\\ude00", 0);
+    var zs[32];
+    var ts[32];
+    var lost = 0;
+    off = 0;
+    for (var len = 1; len <= 3; len = len + 1) {
+        for (var pick = 0; pick < 1 << (4 * len); pick = pick + 1) {
+            var zn2 = 0;
+            var tn = 0;
+            var sound = 1;
+            for (var at2 = 0; at2 < len; at2 = at2 + 1) {
+                var pc = (pick >> (4 * at2)) & 15;
+                var says = said[pc];
+                zn2 = append(&zs, zn2, raw[pc]);
+                if (pc == 14 && at2 + 1 < len && ((pick >> (4 * at2 + 4)) & 15) == 15) {
+                    at2 = at2 + 1;
+                    zn2 = append(&zs, zn2, raw[15]);
+                    says = "\xf0\x9f\x98\x80";
+                }
+                if (says == 0) { sound = 0; } else { tn = append(&ts, tn, says); }
+            }
+            if (sound == 1) {
+                off = off + 1 - beside_lone(&zs, &ts, tn);
+            } else {
+                off = off + 1 - only_skipped(&zs);
+                lost = lost + 1;
+            }
+        }
+    }
+    assert_eq(off, 0, "4,368 strings of sixteen pieces: each is its pieces' text, or not text");
+    # 12 pieces are text by themselves. Three of them, or two, or one: 1,728 + 144 + 12. A pair is text too: alone,
+    # and before or after one of the 12.
+    assert_eq(4368 - lost, 1728 + 144 + 12 + 1 + 24, "1,909 of them text");
+    _pmn_json_close(g_doc);
+    assert_eq(_pmn_scratch_claimed(), 0, "and every copy is given back");
+
+    test_group("the marks' own parts, against their definitions");
+    # A digit's place in one of these two strings is its value; no other byte is one.
+    off = 0;
+    for (var at = 0; at < 4; at = at + 1) {
+        for (var hc = 0; hc < 256; hc = hc + 1) {
+            memcpy(&ub, "1111", 4);
+            store8(&ub + at, hc);
+            var want = 0 - 1;
+            for (var dv = 0; dv < 16; dv = dv + 1) {
+                if (hc == load8("0123456789abcdef" + dv) || hc == load8("0123456789ABCDEF" + dv)) {
+                    want = 0x1111 + (dv - 1) * (1 << (12 - 4 * at));
+                }
+            }
+            if (_pmn_json_hex4(&ub) != want) { off = off + 1; }
+        }
+    }
+    assert_eq(off, 0, "four hex digits, any byte in each place");
+    assert_eq(_pmn_json_unit("\\ud83d", 0, 6), 0xD83D, "an escape that ends the text");
+    assert_eq(_pmn_json_unit("\\ud83d", 0, 5), 0 - 1, "one that the text's end cuts is none");
+    # The bytes past the text would complete it: `"?` and `\` are the text, the next `"` is not.
+    store32(&ub, 0x225CFF22);
+    assert_eq(_pmn_json_mark(&ue, &ub, 3), 4, "a backslash that ends the text is copied alone");
+    assert_eq(_pmn_json_mark(&ue, "\"\x7f\"", 3), 0, "a text with nothing to mark is not parsed again");
+    # Every first and second byte, with a third and a fourth from the edges of a continuation byte's range.
+    var third = "\x7f\x80\xbf\xc0";
+    off = 0;
+    for (var c0 = 0; c0 < 256; c0 = c0 + 1) {
+        for (var c1 = 0; c1 < 256; c1 = c1 + 1) {
+            for (var c2 = 0; c2 < 16; c2 = c2 + 1) {
+                store8(&ub, c0);
+                store8(&ub + 1, c1);
+                store8(&ub + 2, load8(third + (c2 & 3)));
+                store8(&ub + 3, load8(third + (c2 >> 2)));
+                var ud = utf8_defined(&ub);
+                if (_pmn_json_utf8_len(&ub, 0, 4) != ud) { off = off + 1; }
+                if (ud > 0) {
+                    if (_pmn_json_utf8_len(&ub, 0, ud) != ud) { off = off + 1; }
+                }
+                if (ud > 1) {
+                    if (_pmn_json_utf8_len(&ub, 0, ud - 1) != 0) { off = off + 1; }
+                }
+            }
+        }
+    }
+    assert_eq(off, 0, "a UTF-8 character's length, whole and cut short");
+    assert_eq(_pmn_json_utf8("ab\xff", 2), 1, "a string's text ends with it, whatever byte is next");
+    assert_eq(_pmn_json_utf8("\xffab" + 1, 2), 1, "and begins with it, whatever byte is before");
+    # The marked copy takes up to two bytes for each of the text's, and its claim has them: no slot of the pool holds
+    # this many before, and one does after.
+    var room = 500000;
+    store8(g_buf, 34);
+    memset(g_buf + 1, 0xFF, room - 2);
+    store8(g_buf + room - 1, 34);
+    assert(largest_slot() < 2 * room, "no slot of the pool has a million bytes yet");
+    _pmn_json_close(g_doc);
+    assert_eq(_pmn_json_open(g_doc, g_buf, room), PMN_ERR_NONE, "a string of 499,998 bytes that are no text opens");
+    assert_eq(_pmn_json_str(_pmn_json_root(g_doc), &sv), PMN_ERR_DESERIALIZE, "and refuses");
+    assert(largest_slot() >= 2 * room, "its copy had two bytes for each");
+    _pmn_json_close(g_doc);
+
+    test_group("a document for a `Value`: every member is judged");
+    assert_eq(open("{\"a\":[1,\"x\",{\"b\":null}],\"a\":true}"), PMN_ERR_NONE, "a sound document opens");
+    assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 1, "and is one, a repeated key included");
+    open("{\"a\":[0,{\"b\":1e400}]}");
+    assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 0, "a number past an f64's range, two levels down, is none");
+    open("{\"a\":[\"\\ud800\"]}");
+    assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 0, "nor a string that is not text");
+    open("[0,{\"\\ud800\":1}]");
+    assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 0, "nor a key");
+    open("{\"a\":0,\"\\ud800\":1}");
+    assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 0, "nor an object's second key");
+    open("[[[0],0],1e400]");
+    assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 0, "nor a member after a nested one's end");
+    open("[[[0],1e400],0]");
+    assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 0, "at either level");
+    var jd = _JP_MAX_DEPTH;
+    _JP_MAX_DEPTH = 4096;                                    # another library's default is not pramana's
+    for (var lv = 126; lv <= 129; lv = lv + 1) {
+        for (var li = 0; li < lv; li = li + 1) {
+            store8(g_buf + li, 91);
+            store8(g_buf + lv + li, 93);
+        }
+        _pmn_json_close(g_doc);
+        var le = _pmn_json_open(g_doc, g_buf, 2 * lv);
+        if (lv <= 128) { assert_eq(le, PMN_ERR_NONE, "nested up to 128 levels a document opens"); }
+        if (lv > 128) { assert_eq(le, PMN_ERR_DESERIALIZE, "past them it doesn't (ADR 007 row 16)"); }
+        if (lv <= 127) { assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 1, "up to 127 it is a `Value`"); }
+        if (lv == 128) {
+            assert_eq(_pmn_json_is_value(_pmn_json_root(g_doc)), 0, "at 128 serde_json's limit refuses it");
+        }
+    }
+    _JP_MAX_DEPTH = jd;
+    # Two lone surrogates 128 levels down, each marked in the copy: the walk that takes the marks out reaches both.
+    for (var di = 0; di < 128; di = di + 1) {
+        store8(g_buf + di, 91);
+        store8(g_buf + 145 + di, 93);
+    }
+    memcpy(g_buf + 128, "\"\\ud800\",\"\\ud800\"", 17);
+    _pmn_json_close(g_doc);
+    assert_eq(_pmn_json_open(g_doc, g_buf, 273), PMN_ERR_NONE, "two strings that are not text, 128 levels down");
+    var deep = _pmn_json_root(g_doc);
+    for (var dj = 1; dj < 128; dj = dj + 1) { deep = bayan_json_v_arr_get(deep, 0); }
+    assert(_pmn_json_str(bayan_json_v_arr_get(deep, 0), &sv) == PMN_ERR_DESERIALIZE
+      && _pmn_json_str(bayan_json_v_arr_get(deep, 1), &sv) == PMN_ERR_DESERIALIZE, "each refuses where it is read");
+    # The walk's own bounds. A word lies before the state, a node with a child: with no container open it is not read.
+    var ws[_PMN_JSON_WALK_SIZE + 8];
+    store64(&ws, _pmn_json_root(g_doc));
+    store64(&ws + 8, 0);
+    assert_eq(_pmn_json_walk(&ws + 8, bayan_json_v_arr_get(deep, 0)), 0, "a string alone is a walk of one node");
+    store64(&ws + 8, 128);
+    assert_eq(_pmn_json_walk(&ws + 8, deep), 0 - 1, "a container under 128 open ones stops it");
+    _pmn_json_close(g_doc);
 
     test_group("vectors and matrices");
     var vb[64];
@@ -308,7 +780,7 @@ fn main() {
     assert_eq(_pmn_json_mat_shape(_pmn_json_root(g_doc), &sh), PMN_ERR_NONE, "a ragged matrix reads");
     assert(load64(&sh) == 2 && load64(&sh + 8) == 2 && load64(&sh + 16) == 1, "2 rows, 2 columns first, ragged");
     assert_eq(_pmn_json_mat_f64(_pmn_json_root(g_doc), &vb, 2, 2), PMN_ERR_INVALID_PARAMETER,
-        "filling it as 2 x 2 refuses");
+      "filling it as 2 x 2 refuses");
     open("[[1, 2], [3, 4]]");
     assert_eq(_pmn_json_mat_shape(_pmn_json_root(g_doc), &sh), PMN_ERR_NONE, "a square one reads");
     assert(load64(&sh + 16) == 0, "and is not ragged");
@@ -325,7 +797,7 @@ fn main() {
     var sl[16];
     open("{\"std_dev\": 2, \"zz\": [1, {\"a\": null}], \"mean\": 1}");
     assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &nm, 2, &sl), PMN_ERR_NONE,
-        "the map form, in any order, with an unknown member skipped");
+      "the map form, in any order, with an unknown member skipped");
     assert(_pmn_json_f64(load64(&sl), &w) == PMN_ERR_NONE && load64(&w) == 0x3FF0000000000000, "mean = 1");
     assert(_pmn_json_f64(load64(&sl + 8), &w) == PMN_ERR_NONE && load64(&w) == 0x4000000000000000, "std_dev = 2");
     open("[1, 2]");
@@ -340,18 +812,40 @@ fn main() {
     assert_eq(load64(&sl + 8), 0, "and its slot is empty");
     open("{\"me\\u0061n\": 1, \"std_dev\": 2}");
     assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &nm, 2, &sl), PMN_ERR_NONE, "a key matches once decoded");
-    assert_eq(open("{\"mean\": 1, \"mean\": 1, \"std_dev\": 2}"), PMN_ERR_DESERIALIZE,
-        "a field named twice refuses: bayan refuses the duplicate key first");
+    open("{\"mean\": 1, \"mean\": 1, \"std_dev\": 2}");
+    assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &nm, 2, &sl), PMN_ERR_DESERIALIZE, "a field named twice refuses");
+    open("{\"zz\": 1, \"mean\": 1, \"zz\": 2, \"std_dev\": 2, \"yy\": {\"a\": 1, \"a\": 2}}");
+    assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &nm, 2, &sl), PMN_ERR_NONE,
+      "a key of no field may repeat, and so may one inside a skipped member");
+    var ten: i64[10];
+    var ten_at: i64[10];
+    ten[0] = "a";
+    ten[1] = "b";
+    ten[2] = "c";
+    ten[3] = "d";
+    ten[4] = "e";
+    ten[5] = "f";
+    ten[6] = "g";
+    ten[7] = "h";
+    ten[8] = "i";
+    ten[9] = "j";
+    open("{\"a\":0,\"b\":1,\"c\":2,\"d\":3,\"e\":4,\"f\":5,\"g\":6,\"h\":7,\"i\":8,\"j\":9}");
+    var wi = _pmn_json_struct(_pmn_json_root(g_doc), &ten, 10, &ten_at);
+    for (var wk = 0; wk < 10 && wi == PMN_ERR_NONE; wk = wk + 1) {
+        wi = _pmn_json_u64(ten_at[wk], &w);
+        if (wi == PMN_ERR_NONE && load64(&w) != wk) { wi = 0 - 1; }
+    }
+    assert_eq(wi, PMN_ERR_NONE, "ten fields, each its own slot");
     var kn = text("{\"z?\": 1, \"mean\": 1, \"std_dev\": 2}");
     store8(g_buf + 3, 0xFF);
     _pmn_json_close(g_doc);
-    assert_eq(_pmn_json_open(g_doc, g_buf, kn), PMN_ERR_NONE, "bayan reads a key that is not UTF-8");
+    assert_eq(_pmn_json_open(g_doc, g_buf, kn), PMN_ERR_NONE, "a document with a key that is not UTF-8 opens");
     assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &nm, 2, &sl), PMN_ERR_DESERIALIZE,
-        "the struct refuses it, unknown or not, as serde_json parses every key");
+      "the struct refuses it, unknown or not, as serde_json parses every key");
     open("1");
     assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &nm, 2, &sl), PMN_ERR_DESERIALIZE, "a number is no struct");
     assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), 0, 2, &sl), PMN_ERR_INVALID_PARAMETER,
-        "null names: the caller's");
+      "null names: the caller's");
     assert_eq(_pmn_json_struct(_pmn_json_root(g_doc), &nm, 0, &sl), PMN_ERR_INVALID_PARAMETER, "so are no fields");
 
     test_group("enums: a unit variant and a newtype variant");
@@ -362,10 +856,10 @@ fn main() {
     store64(&kv + 24, "Triangular");
     open("\"Uniform\"");
     assert(_pmn_json_unit_variant(_pmn_json_root(g_doc), &kv, 4, &w) == PMN_ERR_NONE && load64(&w) == 2,
-        "\"Uniform\" is variant 2");
+      "\"Uniform\" is variant 2");
     open("{\"Triangular\": null}");
     assert(_pmn_json_unit_variant(_pmn_json_root(g_doc), &kv, 4, &w) == PMN_ERR_NONE && load64(&w) == 3,
-        "{\"Triangular\": null} is variant 3");
+      "{\"Triangular\": null} is variant 3");
     open("\"uniform\"");
     assert_eq(_pmn_json_unit_variant(_pmn_json_root(g_doc), &kv, 4, &w), PMN_ERR_DESERIALIZE, "names are exact");
     open("{\"Uniform\": 0}");
@@ -384,7 +878,7 @@ fn main() {
     assert(_pmn_json_str(load64(&sv + 8), &pw) == PMN_ERR_NONE && load64(&pw + 8) == 1, "its value is the node");
     open("\"InvalidSample\"");
     assert_eq(_pmn_json_newtype_variant(_pmn_json_root(g_doc), &ev, 2, &sv), PMN_ERR_DESERIALIZE,
-        "the bare name refuses: it is a unit variant to serde");
+      "the bare name refuses: it is a unit variant to serde");
     open("{\"Nope\": \"m\"}");
     assert_eq(_pmn_json_newtype_variant(_pmn_json_root(g_doc), &ev, 2, &sv), PMN_ERR_DESERIALIZE, "unknown refuses");
     _pmn_json_close(g_doc);
@@ -409,7 +903,7 @@ fn main() {
     memcpy(&want, "\"a\\\"b\\\\c\\n\\u0001?é/\"", wn);
     store8(&want + 16, 0x7F);
     assert(load64(sb + 8) == wn && memeq(load64(sb), &want, wn) == 1,
-        "quote, backslash and newline escaped, 0x01 as \\u0001, DEL, é and / as they are");
+      "quote, backslash and newline escaped, 0x01 as \\u0001, DEL, é and / as they are");
     store64(sb + 8, 0);
     var vv[24];
     store64(&vv, 0x3FF8000000000000);
@@ -420,14 +914,14 @@ fn main() {
     store64(&vv, 7);
     store64(&vv + 8, 0 - 1);
     assert(_pmn_json_w_vec_u64(sb, &vv, 2) == PMN_ERR_NONE && wrote(sb, "[7,18446744073709551615]") == 1,
-        "a Vec<u64>");
+      "a Vec<u64>");
     var mv[32];
     store64(&mv, 0x3FF0000000000000);
     store64(&mv + 8, 0x4000000000000000);
     store64(&mv + 16, 0x4008000000000000);
     store64(&mv + 24, 0x4010000000000000);
     assert(_pmn_json_w_mat_f64(sb, &mv, 2, 2) == PMN_ERR_NONE && wrote(sb, "[[1.0,2.0],[3.0,4.0]]") == 1,
-        "a 2 x 2 matrix, row-major");
+      "a 2 x 2 matrix, row-major");
     assert(_pmn_json_w_mat_f64(sb, 0, 0, 3) == PMN_ERR_NONE && wrote(sb, "[]") == 1, "no rows is []");
     assert(_pmn_json_w_mat_f64(sb, &mv, 1, 0) == PMN_ERR_NONE && wrote(sb, "[[]]") == 1, "one empty row is [[]]");
     var m05: f64 = 0.5;
@@ -439,14 +933,26 @@ fn main() {
     es = es | _pmn_json_w_lit(sb, "}");
     assert(es == PMN_ERR_NONE && wrote(sb, "{\"mean\":0.5,\"std_dev\":2.25}") == 1, "a struct, in field order");
     assert(_pmn_json_w_unit_variant(sb, "Gaussian") == PMN_ERR_NONE && wrote(sb, "\"Gaussian\"") == 1,
-        "a unit variant");
+      "a unit variant");
     assert_eq(_pmn_json_w_f64(0, x15), PMN_ERR_INVALID_PARAMETER, "a null builder is the caller's error");
-    assert_eq(_pmn_json_w_reserve(sb, 4611686018427387904), PMN_ERR_OUT_OF_MEMORY,
-        "room that can't be had is OUT_OF_MEMORY, not an abort (ledger L14)");
+    assert_eq(_pmn_json_w_bytes(sb, &vv, 0x7FFFFFFFFFFFFF00), PMN_ERR_OUT_OF_MEMORY,
+      "room that can't be had is OUT_OF_MEMORY, not an abort");
+    # A builder whose text says it is as long as text can be has no room for one more byte, whatever the writer.
+    store64(sb + 8, 0x7FFFFFFFFFFFFF00);
+    var fw = _pmn_json_w_f64(sb, x15);
+    var fs = _pmn_json_w_str(sb, &vv, 1);
+    var fb = _pmn_json_w_bool(sb, 1);
+    store64(sb + 8, 0);
+    assert(fw == PMN_ERR_OUT_OF_MEMORY && fs == PMN_ERR_OUT_OF_MEMORY && fb == PMN_ERR_OUT_OF_MEMORY,
+      "an f64, a string and a bool that don't fit say so");
+    assert_eq(_pmn_json_w_str(0, &vv, 1), PMN_ERR_INVALID_PARAMETER, "a null builder for a string, too");
+    assert_eq(_pmn_json_w_str(sb, 0, 1), PMN_ERR_INVALID_PARAMETER, "and a null text of a byte");
+    assert_eq(_pmn_json_w_str(sb, &vv, 0 - 1), PMN_ERR_INVALID_PARAMETER, "or of a negative length");
+    assert(_pmn_json_w_str(sb, 0, 0) == PMN_ERR_NONE && wrote(sb, "\"\"") == 1, "one of no bytes is empty");
 
     test_group("the error codec (ADR 007 row 8)");
     assert(pmn_err_to_json(PMN_ERR_INVALID_SAMPLE, sb) == PMN_ERR_NONE && wrote(sb, "{\"InvalidSample\":\"\"}") == 1,
-        "a code is its variant with an empty message");
+      "a code is its variant with an empty message");
     var trips = 0;
     for (var c = PMN_ERR_INVALID_PARAMETER; c <= PMN_ERR_COMPUTATION_ERROR; c = c + 1) {
         if (pmn_err_to_json(c, sb) == PMN_ERR_NONE) {
@@ -457,9 +963,9 @@ fn main() {
     }
     assert_eq(trips, 5, "all five round-trip to their code");
     assert(pmn_err_to_json(PMN_ERR_OUT_OF_MEMORY, sb) == PMN_ERR_INVALID_PARAMETER && load64(sb + 8) == 0,
-        "OUT_OF_MEMORY has no 1.3.0 variant: refused, nothing written");
+      "OUT_OF_MEMORY has no 1.3.0 variant: refused, nothing written");
     assert(pmn_err_to_json(PMN_ERR_DESERIALIZE, sb) == PMN_ERR_INVALID_PARAMETER && load64(sb + 8) == 0,
-        "nor DESERIALIZE");
+      "nor DESERIALIZE");
     assert(pmn_err_to_json(PMN_ERR_NONE, sb) == PMN_ERR_INVALID_PARAMETER && load64(sb + 8) == 0, "nor NONE");
     assert_eq(pmn_err_to_json(99, sb), PMN_ERR_INVALID_PARAMETER, "nor a value that is no code");
     var dn = text("{\"DimensionMismatch\": \"rows differ\"}");

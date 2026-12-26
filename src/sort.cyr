@@ -7,148 +7,35 @@
 # either way (probe P6: 9,393 of 180,000 zero-heavy results differ from a stable rule). The port is stable instead
 # (ADR 007 row 14, decided 2026-11-15): equal elements keep their input order. The values always equal Rust's; only
 # the sign of a zero can differ, and only where the input mixes −0 and +0.
-# - `_pmn_sort_f64`: a stable merge sort, ascending by `<` (so −0 and +0 are equal), on a NaN-free array;
-# - `_pmn_sort_keyed`: the same on 16-byte records (a signed key word, then a payload word), by the key;
+# - `_pmn_sort_stable`: the stdlib's stable sort (lib/sort.cyr) by the total order, which puts every −0 before every
+#   +0, and then the zeros back in input order;
 # - `_pmn_select_pair`: the k-th element of the stable order and its successor in O(n): a quickselect finds the k-th
 #   value, and one pass over the input picks which of the equal elements the stable order puts there.
 # Every function works on a caller's (ptr, n) and takes its scratch from the work-table pool, so nothing allocates
 # (D11); the stdlib's `vec_sort_by` is unstable, and `vec_select_nth`, `vec_get` and `vec_set` abort out of range.
-# UPSTREAM(L3): cyrius:docs/development/issues/2026-11-11-no-stable-sort.md
-#   replace `_pmn_sort_f64` and `_pmn_sort_keyed` with the stdlib's stable sort over raw words once it has one; parity:
-#   the order statistics' rows of tests/golden/descriptive.tsv (class A on the stable rule)
 
-# Runs of this length are insertion-sorted before the merges.
-var _PMN_SORT_RUN = 24;
-
-# Merges the sorted runs src[lo, mid) and src[mid, hi) into dst[lo, hi), stably: the right run's element goes first only
-# when it is strictly smaller.
-fn _pmn_sort_merge(src, dst, lo, mid, hi): i64 {
-    var i = lo;
-    var j = mid;
-    var k = lo;
-    while (i < mid && j < hi) {
-        var a: f64 = load64(src + i * 8);
-        var b: f64 = load64(src + j * 8);
-        if (b < a) {
-            store64(dst + k * 8, load64(src + j * 8));
-            j = j + 1;
-        } else {
-            store64(dst + k * 8, load64(src + i * 8));
-            i = i + 1;
-        }
-        k = k + 1;
+# Sorts data[0, n) into s ascending by `<`, stably, with tmp (n f64s, not overlapping s) as scratch. data must be
+# NaN-free: every caller checks first, so `<` is a total preorder. −0 and +0 compare equal and keep their input order:
+# `f64_sort_stable`, whose order tells them apart, leaves the zeros in one run, −0 first, and this writes that run again
+# from data when it holds a −0.
+fn _pmn_sort_stable(s, data, n, tmp): i64 {
+    memcpy(s, data, n * 8);
+    f64_sort_stable(s, n, tmp);
+    var lo = 0;
+    var hi = n;
+    while (lo < hi) {
+        var mid = lo + (hi - lo) / 2;
+        var x: f64 = load64(s + mid * 8);
+        if (x < 0.0) { lo = mid + 1; } else { hi = mid; }
     }
-    while (i < mid) {
-        store64(dst + k * 8, load64(src + i * 8));
-        i = i + 1;
-        k = k + 1;
-    }
-    while (j < hi) {
-        store64(dst + k * 8, load64(src + j * 8));
-        j = j + 1;
-        k = k + 1;
-    }
-    return 0;
-}
-
-# Sorts a[0, n) ascending by `<`, stably, with tmp (n f64s, not overlapping a) as the merge buffer. a must be NaN-free:
-# every caller checks first, so `<` is a total preorder. −0 and +0 compare equal and keep their input order.
-fn _pmn_sort_f64(a, n, tmp): i64 {
-    if (n < 2) { return 0; }
-    var run = _PMN_SORT_RUN;
-    for (var s = 0; s < n; s = s + run) {
-        var e = s + run;
-        if (e > n) { e = n; }
-        for (var i = s + 1; i < e; i = i + 1) {
-            var x: f64 = load64(a + i * 8);
-            var w = load64(a + i * 8);
-            var j = i - 1;
-            var go = 1;
-            while (go == 1 && j >= s) {
-                var y: f64 = load64(a + j * 8);
-                if (x < y) {
-                    store64(a + (j + 1) * 8, load64(a + j * 8));
-                    j = j - 1;
-                } else {
-                    go = 0;
-                }
-            }
-            store64(a + (j + 1) * 8, w);
+    if (lo == n || load64(s + lo * 8) != 0x8000000000000000) { return 0; }
+    for (var i = 0; i < n; i = i + 1) {
+        var w = load64(data + i * 8);
+        if (w << 1 == 0) {
+            store64(s + lo * 8, w);
+            lo = lo + 1;
         }
     }
-    var src = a;
-    var dst = tmp;
-    var width = run;
-    while (width < n) {
-        for (var lo = 0; lo < n; lo = lo + 2 * width) {
-            var mid = lo + width;
-            if (mid > n) { mid = n; }
-            var hi = lo + 2 * width;
-            if (hi > n) { hi = n; }
-            _pmn_sort_merge(src, dst, lo, mid, hi);
-        }
-        var t = src;
-        src = dst;
-        dst = t;
-        width = width * 2;
-    }
-    if (src != a) { _pmn_copy_words(a, src, n); }
-    return 0;
-}
-
-# Merges 16-byte records src[lo, mid) and src[mid, hi) into dst by their signed key words, stably.
-fn _pmn_sort_keyed_merge(src, dst, lo, mid, hi): i64 {
-    var i = lo;
-    var j = mid;
-    var k = lo;
-    while (i < mid && j < hi) {
-        if (load64(src + j * 16) < load64(src + i * 16)) {
-            store64(dst + k * 16, load64(src + j * 16));
-            store64(dst + k * 16 + 8, load64(src + j * 16 + 8));
-            j = j + 1;
-        } else {
-            store64(dst + k * 16, load64(src + i * 16));
-            store64(dst + k * 16 + 8, load64(src + i * 16 + 8));
-            i = i + 1;
-        }
-        k = k + 1;
-    }
-    while (i < mid) {
-        store64(dst + k * 16, load64(src + i * 16));
-        store64(dst + k * 16 + 8, load64(src + i * 16 + 8));
-        i = i + 1;
-        k = k + 1;
-    }
-    while (j < hi) {
-        store64(dst + k * 16, load64(src + j * 16));
-        store64(dst + k * 16 + 8, load64(src + j * 16 + 8));
-        j = j + 1;
-        k = k + 1;
-    }
-    return 0;
-}
-
-# Sorts n 16-byte records at a (a signed key word, then a payload word) by the key, stably, with tmp (16n bytes, not
-# overlapping a) as the merge buffer: equal keys keep their input order.
-fn _pmn_sort_keyed(a, n, tmp): i64 {
-    if (n < 2) { return 0; }
-    var src = a;
-    var dst = tmp;
-    var width = 1;
-    while (width < n) {
-        for (var lo = 0; lo < n; lo = lo + 2 * width) {
-            var mid = lo + width;
-            if (mid > n) { mid = n; }
-            var hi = lo + 2 * width;
-            if (hi > n) { hi = n; }
-            _pmn_sort_keyed_merge(src, dst, lo, mid, hi);
-        }
-        var t = src;
-        src = dst;
-        dst = t;
-        width = width * 2;
-    }
-    if (src != a) { _pmn_copy_words(a, src, n * 2); }
     return 0;
 }
 
@@ -169,7 +56,7 @@ fn _pmn_select_value(b, n, k, tmp): f64 {
     while (lo < hi) {
         budget = budget - 1;
         if (budget < 0) {
-            _pmn_sort_f64(b + lo * 8, hi - lo + 1, tmp);
+            f64_sort_stable(b + lo * 8, hi - lo + 1, tmp);
             var r: f64 = load64(b + k * 8);
             return r;
         }
@@ -220,7 +107,7 @@ fn _pmn_select_value(b, n, k, tmp): f64 {
 fn _pmn_select_pair(data, n, k, out): i64 {
     var s, slot = _pmn_scratch_take(n * 16);
     if (s == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(s, data, n);
+    memcpy(s, data, n * 8);
     var v: f64 = _pmn_select_value(s, n, k, s + n * 8);
     _pmn_scratch_give(s, slot);
     var below = 0;

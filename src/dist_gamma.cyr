@@ -7,8 +7,6 @@
 # downstream of them is Rust's formula on T1's value. Their draws are Marsaglia and Tsang's,
 # `_pmn_sample_gamma_standard` in src/dist.cyr.
 
-include "src/dist.cyr"   # the trait, for `cyrius lint`'s compile of this file alone (see src/dist.cyr)
-
 # ── Gamma (part b1) ─────────────────────────────────────────────────────────────────────────────────
 
 # Rust's `Gamma`: the gamma distribution with shape `alpha` and scale `beta`.
@@ -422,7 +420,7 @@ fn PmnBeta_from_json(out: *PmnBeta, buf, len): i64 {
 #pure
 fn _pmn_student_t_two_tailed(t: f64, df: f64): f64 {
     if (t != t || df != df) {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var t2: f64 = t * t;
@@ -434,7 +432,7 @@ fn _pmn_student_t_two_tailed(t: f64, df: f64): f64 {
     var y: f64 = 1.0 / d2;
     var h: f64 = df / 2.0;
     var i, c = _pmn_beta_inc(h, 0.5, x, y);
-    var r: f64 = _pmn_clamp(i, 0.0, 1.0);
+    var r: f64 = f64_clamp(i, 0.0, 1.0);
     return r;
 }
 
@@ -518,7 +516,7 @@ impl PmnDistribution for PmnStudentT {
     fn mean(self): f64 {
         var df: f64 = self.df;
         if (df > 1.0) { return 0.0; }
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
 
@@ -531,10 +529,10 @@ impl PmnDistribution for PmnStudentT {
             return df / d2;
         }
         if (df > 1.0) {
-            var inf: f64 = _PMN_F64_INFINITY;
+            var inf: f64 = F64_INFINITY;
             return inf;
         }
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
 
@@ -608,7 +606,7 @@ fn PmnStudentT_from_json(out: *PmnStudentT, buf, len): i64 {
 #pure
 fn _pmn_f_cdf_sf(x: f64, d1: f64, d2: f64): (f64, f64) {
     if (x != x) {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return (nan, nan);
     }
     if (x <= 0.0) { return (0.0, 1.0); }
@@ -690,7 +688,7 @@ impl PmnDistribution for PmnFDistribution {
             var dm: f64 = d2 - 2.0;
             return d2 / dm;
         }
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
 
@@ -712,7 +710,7 @@ impl PmnDistribution for PmnFDistribution {
             den = den * m4;
             return num / den;
         }
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
 

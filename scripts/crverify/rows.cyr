@@ -1,4 +1,5 @@
-# rows.cyr — the correct-rounding check of pramana's primitives (M1 part b; port plan D2, ADR 009).
+# rows.cyr — the correct-rounding check of pramana's primitives, ganita's correctly rounded tier as src/mathx.cyr calls
+# it (M1 part b; port plan D2, ADR 009).
 #
 # Prints `cr:<fn>/<set> x [y] result` rows (bit patterns) for scripts/crverify/check.c, which compares each with
 # MPFR's correctly rounded value at 1,024 bits, zero and subnormal results included. Over 10^6 seeded arguments per
@@ -128,76 +129,57 @@ fn cv_row2(name: cstring, set: cstring, x: f64, y: f64, r: f64): i64 {
 }
 
 fn cv_exp(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_km_cr_exp(x);
+    var r: f64 = _pmn_exp(x);
     cv_row1("exp", set, x, r);
     return 0;
 }
 
 fn cv_ln(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_km_cr_ln(x);
+    var r: f64 = _pmn_ln(x);
     cv_row1("log", set, x, r);
     return 0;
 }
 
 fn cv_expm1(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_km_cr_expm1(x);
+    var r: f64 = _pmn_exp_m1(x);
     cv_row1("expm1", set, x, r);
     return 0;
 }
 
 fn cv_pow(set: cstring, x: f64, y: f64): i64 {
-    var r: f64 = _pmn_km_cr_pow(x, y);
+    var r: f64 = _pmn_powf(x, y);
     cv_row2("pow", set, x, y, r);
     return 0;
 }
 
 fn cv_sincos(set: cstring, x: f64): i64 {
-    var s: f64 = _pmn_km_cr_sin(x);
+    var s: f64 = _pmn_sin(x);
     cv_row1("sin", set, x, s);
-    var c: f64 = _pmn_km_cr_cos(x);
+    var c: f64 = _pmn_cos(x);
     cv_row1("cos", set, x, c);
     return 0;
 }
 
 fn cv_log1p(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_cr_log1p(x);
-    cv_row1("log1p", set, x, r);
-    return 0;
-}
-
-# The accurate path alone, under its own set names (`acc_…`), so it is verified apart from the fast path.
-fn cv_log1p_acc(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_cr_log1p_acc(x);
+    var r: f64 = _pmn_ln_1p(x);
     cv_row1("log1p", set, x, r);
     return 0;
 }
 
 fn cv_tan(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_cr_tan(x);
-    cv_row1("tan", set, x, r);
-    return 0;
-}
-
-fn cv_tan_acc(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_cr_tan_acc(x);
+    var r: f64 = _pmn_tan(x);
     cv_row1("tan", set, x, r);
     return 0;
 }
 
 fn cv_log2(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_cr_log2(x);
-    cv_row1("log2", set, x, r);
-    return 0;
-}
-
-fn cv_log2_acc(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_cr_log2_acc(x);
+    var r: f64 = _pmn_log2(x);
     cv_row1("log2", set, x, r);
     return 0;
 }
 
 fn cv_atan(set: cstring, x: f64): i64 {
-    var r: f64 = _pmn_km_cr_atan2(x, 1.0);
+    var r: f64 = _pmn_atan(x);
     cv_row1("atan", set, x, r);
     return 0;
 }
@@ -319,7 +301,7 @@ fn rows_pow(): i64 {
     i = 0;
     while (i < 100000) {
         var x6: f64 = cv_range(1.5, 100.0);
-        var lx: f64 = _pmn_km_cr_ln(x6);
+        var lx: f64 = _pmn_ln(x6);
         var y0: f64 = l2 / lx;
         var j: f64 = cv_range(-0.000001, 0.000001);
         var one: f64 = 1.0 + j;
@@ -377,7 +359,7 @@ fn rows_atan(): i64 {
     return 0;
 }
 
-# log1p (M1 part b2): 1,100,000 through the whole function, and 200,000 through the accurate path alone.
+# log1p (M1 part b2): 1,100,000 rows.
 fn rows_log1p(): i64 {
     var i = 0;
     while (i < 300000) { cv_log1p("small", cv_scale(0 - 70, 0 - 10, 1)); i = i + 1; }
@@ -414,19 +396,10 @@ fn rows_log1p(): i64 {
     }
     i = 0;
     while (i < 150000) { cv_log1p("bits", cv_anybits()); i = i + 1; }
-    i = 0;
-    while (i < 100000) { cv_log1p_acc("acc_small", cv_scale(0 - 60, 0 - 11, 1)); i = i + 1; }
-    i = 0;
-    while (i < 100000) {
-        var xa: f64 = cv_range(-0.999, 4.0);
-        if ((i & 1) == 1) { xa = cv_scale(0 - 10, 1023, 0); }
-        cv_log1p_acc("acc_wide", xa);
-        i = i + 1;
-    }
     return 0;
 }
 
-# tan (M1 part b3): 1,100,000 through the whole function, and 200,000 through the accurate path alone.
+# tan (M1 part b3): 1,100,000 rows.
 fn rows_tan(): i64 {
     var i = 0;
     while (i < 300000) { cv_tan("small", cv_range(-10.0, 10.0)); i = i + 1; }
@@ -461,22 +434,10 @@ fn rows_tan(): i64 {
     }
     i = 0;
     while (i < 100000) { cv_tan("bits", cv_anybits()); i = i + 1; }
-    i = 0;
-    while (i < 50000) {
-        cv_tan_acc("acc_small", cv_range(-10.0, 10.0));
-        var k2 = (cv_word() >> 1) % 200001 - 100000;
-        if (k2 == 0) { k2 = 1; }
-        var k2f: f64 = f64_from(k2);
-        var x2: f64 = k2f * pio2;
-        cv_tan_acc("acc_halfpi", cv_near(x2, 4));
-        cv_tan_acc("acc_big", cv_scale(20, 1023, 1));
-        cv_tan_acc("acc_bits", cv_anybits());
-        i = i + 1;
-    }
     return 0;
 }
 
-# log2 (M1 part b4): over 1,100,000 through the whole function, and 200,000 through the accurate path alone.
+# log2 (M1 part b4): over 1,100,000 rows.
 fn rows_log2(): i64 {
     var i = 0;
     while (i < 400000) { cv_log2("binades", cv_scale(0 - 1074, 1023, 0)); i = i + 1; }
@@ -512,14 +473,6 @@ fn rows_log2(): i64 {
     }
     i = 0;
     while (i < 150000) { cv_log2("bits", cv_anybits()); i = i + 1; }
-    i = 0;
-    while (i < 100000) {
-        var ta: f64 = cv_scale(0 - 60, 0 - 6, 1);
-        var xa: f64 = 1.0 + ta;
-        cv_log2_acc("acc_near1", xa);
-        cv_log2_acc("acc_binades", cv_scale(0 - 1074, 1023, 0));
-        i = i + 1;
-    }
     return 0;
 }
 

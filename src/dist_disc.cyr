@@ -2,8 +2,6 @@
 # M3 parts a2, c1, c2): their constructors, the five `PmnDistribution` methods, serde_json's codec and the derived
 # Debug, as src/dist_cont.cyr's. Bernoulli (part a2), Poisson (c1) and Binomial (c2).
 
-include "src/dist.cyr"   # the trait, for `cyrius lint`'s compile of this file alone (see src/dist.cyr)
-
 # ── Bernoulli (part a2) ─────────────────────────────────────────────────────────────────────────────
 
 # Rust's `Bernoulli`: one trial with success probability `p`.
@@ -27,7 +25,7 @@ impl PmnDistribution for PmnBernoulli {
     #must_use
     fn pdf(self, x: f64): f64 {
         var p: f64 = self.p;
-        var eps: f64 = _PMN_F64_EPSILON;
+        var eps: f64 = F64_EPSILON;
         var ax: f64 = f64_abs(x);
         if (ax < eps) { return 1.0 - p; }
         var d: f64 = x - 1.0;
@@ -40,7 +38,7 @@ impl PmnDistribution for PmnBernoulli {
     #must_use
     fn cdf(self, x: f64): f64 {
         if (x != x) {
-            var nan: f64 = _PMN_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         if (x < 0.0) { return 0.0; }
@@ -203,10 +201,10 @@ impl PmnDistribution for PmnPoisson {
     #must_use
     fn pdf(self, x: f64): f64 {
         if (x != x) {
-            var nan: f64 = _PMN_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
-        var fr: f64 = _pmn_fract(x);
+        var fr: f64 = f64_fract_trunc(x);
         if (x < 0.0 || fr != 0.0 || _pmn_is_finite(x) == 0) { return 0.0; }
         var l: f64 = self.lambda;
         var nl: f64 = -l;
@@ -226,7 +224,7 @@ impl PmnDistribution for PmnPoisson {
     #must_use
     fn cdf(self, x: f64): f64 {
         if (x != x) {
-            var nan: f64 = _PMN_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         if (x < 0.0) { return 0.0; }
@@ -356,11 +354,11 @@ impl PmnDistribution for PmnBinomial {
     #must_use
     fn pdf(self, x: f64): f64 {
         if (x != x) {
-            var nan: f64 = _PMN_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
-        var nf: f64 = _pmn_u64_to_f64(self.n);
-        var fr: f64 = _pmn_fract(x);
+        var nf: f64 = f64_from_u64(self.n);
+        var fr: f64 = f64_fract_trunc(x);
         if (x < 0.0 || fr != 0.0 || x > nf) { return 0.0; }
         var p: f64 = self.p;
         var q: f64 = 1.0 - p;
@@ -416,11 +414,11 @@ impl PmnDistribution for PmnBinomial {
     #must_use
     fn cdf(self, x: f64): f64 {
         if (x != x) {
-            var nan: f64 = _PMN_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         if (x < 0.0) { return 0.0; }
-        var nf: f64 = _pmn_u64_to_f64(self.n);
+        var nf: f64 = f64_from_u64(self.n);
         if (x >= nf) { return 1.0; }
         var p: f64 = self.p;
         if (p == 0.0) { return 1.0; }
@@ -436,7 +434,7 @@ impl PmnDistribution for PmnBinomial {
     # Rust's `mean`: n·p.
     #must_use
     fn mean(self): f64 {
-        var nf: f64 = _pmn_u64_to_f64(self.n);
+        var nf: f64 = f64_from_u64(self.n);
         var p: f64 = self.p;
         return nf * p;
     }
@@ -444,7 +442,7 @@ impl PmnDistribution for PmnBinomial {
     # Rust's `variance`: n·p·(1 − p), left to right.
     #must_use
     fn variance(self): f64 {
-        var nf: f64 = _pmn_u64_to_f64(self.n);
+        var nf: f64 = f64_from_u64(self.n);
         var p: f64 = self.p;
         var np: f64 = nf * p;
         var q: f64 = 1.0 - p;
@@ -463,18 +461,18 @@ impl PmnDistribution for PmnBinomial {
         var mx = _PMN_BINOMIAL_DIRECT_MAX_N;
         while (_pmn_u64_lt(mx, trials) == 1) {
             if (p <= 0.0) {
-                var r0: f64 = _pmn_u64_to_f64(succ);
+                var r0: f64 = f64_from_u64(succ);
                 return r0;
             }
             if (p >= 1.0) {
                 var st = succ + trials;
-                var r1: f64 = _pmn_u64_to_f64(st);
+                var r1: f64 = f64_from_u64(st);
                 return r1;
             }
             var a = 1 + (trials >> 1);
             var b = trials - a + 1;
-            var af: f64 = _pmn_u64_to_f64(a);
-            var bf: f64 = _pmn_u64_to_f64(b);
+            var af: f64 = f64_from_u64(a);
+            var bf: f64 = f64_from_u64(b);
             var ga: f64 = _pmn_sample_gamma_standard(af, rng);
             var gb: f64 = _pmn_sample_gamma_standard(bf, rng);
             var gs: f64 = ga + gb;
@@ -483,21 +481,21 @@ impl PmnDistribution for PmnBinomial {
             if (x >= p) {
                 trials = a - 1;
                 var px: f64 = p / x;
-                p = _pmn_clamp(px, 0.0, 1.0);
+                p = f64_clamp(px, 0.0, 1.0);
             } else {
                 succ = succ + a;
                 trials = b - 1;
                 var pm: f64 = p - x;
                 var om: f64 = 1.0 - x;
                 var pr: f64 = pm / om;
-                p = _pmn_clamp(pr, 0.0, 1.0);
+                p = f64_clamp(pr, 0.0, 1.0);
             }
         }
         for (var i = 0; i < trials; i = i + 1) {
             var u: f64 = rng.next_f64();
             if (u < p) { succ = succ + 1; }
         }
-        var r: f64 = _pmn_u64_to_f64(succ);
+        var r: f64 = f64_from_u64(succ);
         return r;
     }
 }

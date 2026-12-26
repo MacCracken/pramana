@@ -65,7 +65,7 @@ fn lt_normal2(ctx, xs, dim): f64 {
 fn lt_unit(ctx, xs, dim): f64 {
     var x: f64 = load64(xs);
     if (x >= 0.0 && x <= 1.0) { return 0.0; }
-    var ninf: f64 = _PMN_F64_NEG_INFINITY;
+    var ninf: f64 = F64_NEG_INFINITY;
     return ninf;
 }
 
@@ -74,7 +74,7 @@ fn lt_nan_outside(ctx, xs, dim): f64 {
     var x: f64 = load64(xs);
     var ax: f64 = f64_abs(x);
     if (ax < 1.0) { return 0.0; }
-    var nan: f64 = _PMN_F64_NAN;
+    var nan: f64 = F64_NAN;
     return nan;
 }
 
@@ -98,15 +98,15 @@ impl PmnRng for SeqRng {
 fn lt_box(ctx, xs, dim): f64 {
     var x: f64 = load64(xs);
     if (x >= -1.0 && x <= 1.0) { return 0.0; }
-    var ninf: f64 = _PMN_F64_NEG_INFINITY;
+    var ninf: f64 = F64_NEG_INFINITY;
     return ninf;
 }
 
 # A Gibbs conditional: a standard normal draw by Box–Muller on two of rp's uniforms.
 fn cond_normal(ctx, state, dim, rp: *PmnRngRef): f64 {
     var d1: f64 = rp.o.next_f64();
-    var mp: f64 = _PMN_F64_MIN_POSITIVE;
-    var u1: f64 = _pmn_max(d1, mp);
+    var mp: f64 = F64_MIN_POSITIVE;
+    var u1: f64 = f64_max(d1, mp);
     var u2: f64 = rp.o.next_f64();
     var l: f64 = _pmn_ln(u1);
     var a: f64 = -2.0 * l;
@@ -166,8 +166,8 @@ fn main() {
     var e1: f64 = er.value;
     var e2: f64 = er2.value;
     assert(e1 == e2, "the same value");
-    var nan: f64 = _PMN_F64_NAN;
-    var inf: f64 = _PMN_F64_INFINITY;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
     var mxw = 0x7FEFFFFFFFFFFFFF;
     var mx: f64 = load64(&mxw);
     var nmx: f64 = -mx;

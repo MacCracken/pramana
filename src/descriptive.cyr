@@ -44,7 +44,7 @@ fn _pmn_desc_check_no_nan(data, n): i64 {
 #must_use
 fn pmn_sum(data, n): f64 {
     if (n < 0 || (data == 0 && n > 0)) {
-        var bad: f64 = _PMN_F64_NAN;
+        var bad: f64 = F64_NAN;
         return bad;
     }
     var s: f64 = -0.0;
@@ -89,39 +89,50 @@ fn pmn_median(data, n): Result {
 }
 
 # Rust's `mode(data)`: the value whose bit pattern occurs most often (0.0 and −0.0 distinct), the first occurrence
-# winning a tie. Rust sorts (value, index) pairs by total order and walks the runs; so does this, on a pool copy of
-# (total key, index) records.
+# winning a tie. Rust sorts (value, index) pairs by total order and walks the runs. This sorts the values alone, on a
+# pool copy, and walks them the same way; when two runs are the longest, the winner is the first element of data whose
+# run is that long, found by bisection.
 #must_use
 fn pmn_mode(data, n): Result {
     var e = _pmn_desc_check(data, n);
     if (e != PMN_ERR_NONE) { return Err(e); }
-    var s, slot = _pmn_scratch_take(n * 32);
+    var s, slot = _pmn_scratch_take(n * 16);
     if (s == 0) { return Err(PMN_ERR_OUT_OF_MEMORY); }
-    for (var i = 0; i < n; i = i + 1) {
-        var w = load64(data + i * 8);
-        store64(s + i * 16, w ^ ((w >>> 63) >> 1));
-        store64(s + i * 16 + 8, i);
-    }
-    _pmn_sort_keyed(s, n, s + n * 16);
-    var best = load64(data);
+    memcpy(s, data, n * 8);
+    f64_sort_stable(s, n, s + n * 8);
+    var best = 0;
     var best_count = 0;
-    var best_first = n;
+    var tied = 0;
     var k = 0;
     while (k < n) {
-        var key = load64(s + k * 16);
-        var first = load64(s + k * 16 + 8);
+        var w = load64(s + k * 8);
         var j = k + 1;
-        while (j < n && load64(s + j * 16) == key) { j = j + 1; }
-        var count = j - k;
-        if (count > best_count || (count == best_count && first < best_first)) {
-            best_count = count;
-            best_first = first;
-            best = load64(data + first * 8);
+        while (j < n && load64(s + j * 8) == w) { j = j + 1; }
+        if (j - k > best_count) {
+            best_count = j - k;
+            best = w;
+            tied = 0;
+        } elif (j - k == best_count) {
+            tied = 1;
         }
         k = j;
     }
+    for (var i = 0; tied == 1; i = i + 1) {      # ends: the longest runs' elements are all in data
+        var x: f64 = load64(data + i * 8);
+        var lo = 0;
+        var hi = n;
+        while (lo < hi) {
+            var mid = lo + (hi - lo) / 2;
+            var y: f64 = load64(s + mid * 8);
+            if (f64_total_cmp(y, x) < 0) { lo = mid + 1; } else { hi = mid; }
+        }
+        if (lo + best_count <= n && load64(s + (lo + best_count - 1) * 8) == load64(&x)) {
+            best = load64(&x);
+            tied = 0;
+        }
+    }
     _pmn_scratch_give(s, slot);
-    var r: f64 = load64(&best);
+    var r: f64 = best;
     return Ok(r);
 }
 
@@ -229,7 +240,7 @@ fn pmn_percentile(data, n, p: f64): Result {
     var nm1: f64 = f64_from(n - 1);
     var rank: f64 = q * nm1;
     var fl: f64 = f64_floor(rank);
-    var lower = _pmn_sat_usize(fl);
+    var lower = f64_to_u64_sat(fl);
     if (lower > n - 1 || lower < 0) { lower = n - 1; }
     var lf: f64 = f64_from(lower);
     var frac: f64 = rank - lf;
@@ -285,7 +296,7 @@ fn pmn_min(data, n): Result {
     var acc: f64 = load64(data);
     for (var i = 1; i < n; i = i + 1) {
         var x: f64 = load64(data + i * 8);
-        acc = _pmn_min(acc, x);
+        acc = f64_min(acc, x);
     }
     return Ok(acc);
 }
@@ -298,7 +309,7 @@ fn pmn_max(data, n): Result {
     var acc: f64 = load64(data);
     for (var i = 1; i < n; i = i + 1) {
         var x: f64 = load64(data + i * 8);
-        acc = _pmn_max(acc, x);
+        acc = f64_max(acc, x);
     }
     return Ok(acc);
 }

@@ -93,14 +93,11 @@ jobs:
       - name: Rust-test ledger (every 1.3.0 test carried over or retired, docs/development/rust-test-ledger.md current)
         run: python3 -I -B scripts/rust_test_ledger.py --check
 
-      - name: Vendored primitives current (src/crmath*.cyr; unverified without ../kimiya)
+      - name: Vendored double-double kernel current (src/crmath*.cyr; unverified without ../kimiya)
         run: python3 -I -B scripts/vendor_crmath.py . --check
 
-      - name: Multi-word constants (src/crmath_ext.cyr, src/crerf.cyr) against their definitions
+      - name: Hand-written constants (src/crerf.cyr, src/dist_mvn.cyr, src/bayesian.cyr) against their definitions
         run: python3 -I -B scripts/crverify/consts.py .
-
-      - name: Vendored printer current (src/fmtf.cyr; unverified without ../impetus)
-        run: python3 -I -B scripts/vendor_fmtf.py . --check
 
       - name: CORE-MATH erf/erfc tables current (src/crerf*.cyr; unverified without build/coremath/)
         run: python3 -I -B scripts/vendor_coremath.py . --check
@@ -217,6 +214,12 @@ jobs:
           cyrius test ${{ matrix.flags }} ${{ matrix.files }} 2>&1 | tee "$RUNNER_TEMP/test.log"
           if grep -n 'warning:' "$RUNNER_TEMP/test.log"; then
             echo "::error::cyrius test ${{ matrix.flags }} printed the warnings above; it must be warning-free"
+            exit 1
+          fi
+          # Every mode replays the corpus, and the summary is the replay's last line. wine ends a program with status 0
+          # when its server goes away, so a PE replay that stopped halfway would pass without this.
+          if ! grep -qE '^=== parity summary: [0-9]+ modules, 0 failing' "$RUNNER_TEMP/test.log"; then
+            echo "::error::cyrius test ${{ matrix.flags }} did not finish the parity replay"
             exit 1
           fi
 

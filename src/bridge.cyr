@@ -94,8 +94,8 @@ fn pmn_yields_to_mean_variance(yields, n, out): i64 {
 #must_use
 fn pmn_replicates_to_t_statistic(mean_a: f64, std_a: f64, n_a, mean_b: f64, std_b: f64, n_b): f64 {
     if (n_a == 0 || n_b == 0) { return 0.0; }
-    var fa: f64 = _pmn_u64_to_f64(n_a);
-    var fb: f64 = _pmn_u64_to_f64(n_b);
+    var fa: f64 = f64_from_u64(n_a);
+    var fb: f64 = f64_from_u64(n_b);
     var va: f64 = std_a * std_a;
     var vb: f64 = std_b * std_b;
     var ta: f64 = va / fa;
@@ -139,7 +139,7 @@ fn pmn_sensor_noise_to_std_dev(psd: f64, bandwidth_hz: f64): f64 {
 fn pmn_item_variances_to_alpha(k, sum_item_variance: f64, total_variance: f64): f64 {
     var floor: f64 = _pmn_bridge_floor();
     if (_pmn_u64_lt(k, 2) == 1 || total_variance < floor) { return 0.0; }
-    var kf: f64 = _pmn_u64_to_f64(k);
+    var kf: f64 = f64_from_u64(k);
     var km1: f64 = kf - 1.0;
     var ratio: f64 = kf / km1;
     var q: f64 = sum_item_variance / total_variance;
@@ -256,7 +256,7 @@ fn _pmn_bridge_points(recs, n, kind): (i64, i64, i64) {
         if (kind == 0 && w != 0 && t > 0.0 && _pmn_is_finite(t) == 1) { keep = 1; }
         if (kind == 1 && w != 0 && _pmn_is_finite(t) == 1) { keep = 1; }
         if (keep == 1) {
-            var wf: f64 = _pmn_u64_to_f64(w);
+            var wf: f64 = f64_from_u64(w);
             var x: f64 = 0.0;
             var y: f64 = t;
             if (kind == 0) {

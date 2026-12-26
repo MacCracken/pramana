@@ -129,9 +129,9 @@ fn pmn_difference(data, n, d, out, cap): i64 {
     if (out == 0 || cap < n - d) { return PMN_ERR_INVALID_PARAMETER; }
     var s, slot = _pmn_scratch_take(n * 8);
     if (s == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(s, data, n);
+    memcpy(s, data, n * 8);
     var len = _pmn_ts_diff_in_place(s, n, d);
-    _pmn_copy_words(out, s, len);
+    memcpy(out, s, len * 8);
     _pmn_scratch_give(s, slot);
     return PMN_ERR_NONE;
 }
@@ -156,7 +156,7 @@ fn pmn_integrate(diff, nd, prefix, np, d, out, cap): i64 {
     var seeds = s + d * 8;
     var cur = seeds + d * 8;
     var nxt = cur + m * 8;
-    _pmn_copy_words(level, prefix, d);
+    memcpy(level, prefix, d * 8);
     var ll = d;
     for (var k = 0; k < d; k = k + 1) {
         var sd: f64 = 0.0;
@@ -165,7 +165,7 @@ fn pmn_integrate(diff, nd, prefix, np, d, out, cap): i64 {
         ll = _pmn_ts_diff_in_place(level, ll, 1);
         if (ll < 0) { ll = 0; }
     }
-    _pmn_copy_words(cur, diff, nd);
+    memcpy(cur, diff, nd * 8);
     var len = nd;
     var j = d - 1;
     while (j >= 0) {
@@ -182,7 +182,7 @@ fn pmn_integrate(diff, nd, prefix, np, d, out, cap): i64 {
         nxt = t;
         j = j - 1;
     }
-    _pmn_copy_words(out, cur, len);
+    memcpy(out, cur, len * 8);
     _pmn_scratch_give(s, slot);
     return PMN_ERR_NONE;
 }
@@ -203,7 +203,7 @@ struct PmnArimaModel {
 fn _pmn_arima_fill(out: *PmnArimaModel, src, n, d, icpt: f64, rv: f64): i64 {
     var blk = fl_alloc(n * 8 + 8);
     if (blk == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(blk, src, n);
+    memcpy(blk, src, n * 8);
     out.n = n;
     out.ar = blk;
     out.d = d;
@@ -242,7 +242,7 @@ fn pmn_arima_fit(out: *PmnArimaModel, data, n, p, d): i64 {
     var lf = rm + p * p * 8;
     var rhs = lf + p * p * 8;
     var phi = rhs + p * 8;
-    _pmn_copy_words(z, data, n);
+    memcpy(z, data, n * 8);
     if (d > 0) { _pmn_ts_diff_in_place(z, n, d); }
     var nf: f64 = f64_from(zl);
     var sz: f64 = pmn_sum(z, zl);
@@ -344,7 +344,7 @@ fn pmn_arima_forecast(model: *PmnArimaModel, history, n, steps, out, cap): i64 {
     if (s == 0) { return PMN_ERR_INVALID_PARAMETER; }    # Rust's try_reserve(steps) refusing, "cannot allocate"
     var z = s;
     var fz = z + (n + steps) * 8;
-    _pmn_copy_words(z, history, n);
+    memcpy(z, history, n * 8);
     if (d > 0) { _pmn_ts_diff_in_place(z, n, d); }
     var icpt: f64 = model.intercept;
     var len = zl;
@@ -368,10 +368,10 @@ fn pmn_arima_forecast(model: *PmnArimaModel, history, n, steps, out, cap): i64 {
             return PMN_ERR_OUT_OF_MEMORY;
         }
         e = pmn_integrate(fz, steps, history + (n - d) * 8, d, d, t, steps + d);
-        if (e == PMN_ERR_NONE) { _pmn_copy_words(out, t + d * 8, steps); }
+        if (e == PMN_ERR_NONE) { memcpy(out, t + d * 8, steps * 8); }
         _pmn_scratch_give(t, tslot);
     } else {
-        _pmn_copy_words(out, fz, steps);
+        memcpy(out, fz, steps * 8);
     }
     _pmn_scratch_give(s, slot);
     return e;

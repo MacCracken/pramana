@@ -10,7 +10,7 @@
 
 **Pramana** (Sanskrit: proof/measure/evidence) — statistics and probability library for AGNOS
 
-- **Type**: Flat library (Cyrius), being ported from the Rust crate 1.3.0. The port ships as 2.0.0
+- **Type**: Flat library (Cyrius), ported from the Rust crate 1.3.0 at 2.0.0
 - **License**: GPL-3.0-only
 - **Language**: Cyrius. The toolchain is pinned in `cyrius.cyml` `[package].cyrius`
 - **Version**: `VERSION` at the project root is the source of truth. Don't inline the number here
@@ -34,7 +34,7 @@ Accuracy is part of the contract:
 - the elementary functions are correctly rounded;
 - erf and erfc are correctly rounded;
 - the other special functions meet the fixed ulp bounds of ADR 009;
-- the same inputs give the same bits on every target.
+- the same inputs give the same bits on every target, but for the sign of a NaN that the arithmetic makes (ADR 007 row 11).
 
 ## Consumers
 
@@ -152,7 +152,7 @@ and `build` drive, never from `cyrius lint`. Each one is a bug:
 - **Deterministic.**
   - Never iterate a `hashmap` (its seed is random per process): sort the keys first.
   - Every sort key is total: inputs are checked NaN-free before they are sorted.
-  - The same inputs give the same bits on every target.
+  - The same inputs give the same bits on every target, but for the sign of a NaN that the arithmetic makes.
 - **A flat heap** (port plan D11, §8.5).
   - Constructors fill caller storage.
   - Results whose length follows from the inputs go into caller buffers `(out, cap)`.
@@ -173,21 +173,22 @@ and `build` drive, never from `cyrius lint`. Each one is a bug:
   - hand codecs in `src/json.cyr`, over bayan's value tree;
   - every decoder goes through the validating constructor, as Rust's `try_from` did;
   - a document that serde_json wrote from 1.3.0 decodes to the same bits;
-  - pramana writes serde_json's text byte for byte, with f64s through `src/fmtf.cyr`'s serde_json form, never bayan's
-    Grisu2 printer (ADR 007 row 7);
+  - pramana writes serde_json's text byte for byte, with f64s through the stdlib's `fmt_float_serde_a`, never bayan's
+    own printer, whose text differs (ADR 007 row 7);
   - every type has a round-trip test.
 - **Strings.** Write into a `str_builder` instead of building temporaries; borrow by pointer and copy only into
   owned storage (the Cyrius form of "`write!` over `format!`").
 - **Float hygiene.**
   - Bind every call result to a `: f64` local before using it in an operator.
-  - Inside a closure, copy a captured f64 into a typed local (`var kf: f64 = k;`): a capture is an untyped word in
-    arithmetic, so `k * x` multiplies the bits (port plan §8.3).
-  - Never put hex in a `const`: it is an integer.
+  - Never put hex in a `const`: it is an integer, and a `const` takes no `: f64`.
   - Never write `(0 - x)` on a float: use `-x`.
   - There is no exponent notation in literals: the lexer has none. Generated files write decimals positionally.
-  - The stdlib `F64_*` constants are untyped. Use the generated typed globals.
+  - The stdlib's `F64_PI`, `F64_E` and their like are untyped, so `F64_PI * x` multiplies the bits: use the generated
+    `_PMN_F64_*`. Its `F64_NAN`, `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_MAX`, `F64_EPSILON` and `F64_MIN_POSITIVE` are
+    f64s: use those.
   - Use the canonical `ganita_f64_*` names, never the legacy aliases, which ganita M4 deletes.
-  - Every transcendental goes through the correctly rounded functions in `src/crmath.cyr` (port plan §8.1).
+  - Every transcendental goes through the correctly rounded functions of `src/mathx.cyr` (`_pmn_exp`, `_pmn_ln`, …), which
+    are ganita's `ganita_f64_<f>_cr` (port plan §8.1).
 - **Constants are generated, never typed by hand.** `scripts/golden/gen.py` writes them from `rust-old/`'s source
   text. Regenerate them; never edit them.
 - **Names.** Every public global carries the `PMN_` prefix (constants, enum members, tables). Private helpers use
@@ -196,11 +197,8 @@ and `build` drive, never from `cyrius lint`. Each one is a bug:
 - **Function names follow the Rust API**, except where ADR 007 changes them.
 - **Optional dependencies** go in `[features]`, so consumers pull only what they need; `[build] dce` drops unused code.
 - Build with `cyrius build`, not raw `cat file | cc5` — the manifest auto-resolves deps.
-- Source files only need project includes — stdlib auto-resolves from `cyrius.cyml`. Two exceptions, because
-  `cyrius lint` compiles a file alone, without the manifest: a file that builds a capturing closure includes
-  `lib/alloc.cyr` itself, and a file that names another module's trait (`impl PmnDistribution for …`, a bound
-  `<R: PmnRng>`) includes that module (`include "src/rng.cyr"`). A repeated include is skipped, and `cyrius distlib`
-  leaves project includes out of the bundle.
+- A source file under `src/` has no includes: the stdlib resolves from `cyrius.cyml`, and the other modules from `[lib]`,
+  for `cyrius lint` too.
 - `var buf[N]` = N **bytes**, not N entries.
 
 ## DO NOT

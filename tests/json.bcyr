@@ -1,8 +1,8 @@
 # json.bcyr — the JSON core (M1 parts d3a, d3b and d4): a whole decode, or a whole write, per document.
 #
-# Each row decodes one document 10^4 times through _pmn_json_decode (the pre-pass, a pool claim, bayan's parse, the
-# reader, the release). The documents are built from mathx.bcyr's xorshift with src/fmtf.cyr, which writes
-# serde_json's text, so the Rust twin (`m1_primitives.rs`, its `json` rows: serde_json::from_slice with
+# Each row decodes one document 10^4 times through _pmn_json_decode (a pool claim, bayan's parse, the reader, the
+# release). The documents are built from mathx.bcyr's xorshift with the port's own writer, which writes serde_json's
+# text, so the Rust twin (`m1_primitives.rs`, its `json` rows: serde_json::from_slice with
 # float_roundtrip) parses byte-identical text: each side prints every document's length and FNV-1a hash. The record is
 # docs/benchmarks-rust-v-cyrius.md, which keeps the twin's numbers: the Rust twins went with the Rust tooling (ADR
 # 010).
@@ -190,7 +190,7 @@ fn main(): i64 {
         var u: f64 = unit();
         var x: f64 = 2000000.0 * u - 1000000.0;
         store64(vals + i * 8, x);
-        _pmn_fmt_f64_json(sb, x);
+        fmt_float_serde(sb, x);
     }
     str_builder_putc(sb, 93);
     row("Vec<f64>, 100 values in [-1e6, 1e6)", sb, &dec_vec_f64);
@@ -202,7 +202,7 @@ fn main(): i64 {
         for (var c = 0; c < 10; c = c + 1) {
             if (c > 0) { str_builder_putc(sb, 44); }
             var y: f64 = unit();
-            _pmn_fmt_f64_json(sb, y);
+            fmt_float_serde(sb, y);
         }
         str_builder_putc(sb, 93);
     }

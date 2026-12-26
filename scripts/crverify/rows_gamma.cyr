@@ -34,12 +34,12 @@ fn cg_unit(): f64 {
 
 # Log-uniform in [lo, hi], as P9 draws it.
 fn cg_logr(lo: f64, hi: f64): f64 {
-    var l1: f64 = _pmn_km_cr_ln(lo);
-    var l2: f64 = _pmn_km_cr_ln(hi);
+    var l1: f64 = _pmn_ln(lo);
+    var l2: f64 = _pmn_ln(hi);
     var w: f64 = l2 - l1;
     var u: f64 = cg_unit();
     var t: f64 = l1 + w * u;
-    var r: f64 = _pmn_km_cr_exp(t);
+    var r: f64 = _pmn_exp(t);
     return r;
 }
 

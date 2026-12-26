@@ -1,22 +1,22 @@
 # soak.tcyr — M1's allocation soak (port plan §7's gate, D11; probe P4's measures), and M2's.
 #
-# Every M1 path that allocates, run 10^4 times after a warm-up: JSON decodes small and large (a large document's
-# arena is a freelist block over 4 KB, mapped and unmapped each time), JSON writes, the error codec and SimpleRng's
-# codec both ways, both bridge fits, and nine nested pool claims (the ninth an overflow block). Afterwards the bump
-# heap, the freelist's arena cursor, the process's mapped size (/proc/self/statm, where the target has it) and the
-# pool's claimed slots must all be where they were: nothing an M1 call took stays taken. M2's special functions
-# (M2 part c, its gate) take nothing at all: 10^4 rounds of each of the fourteen, across their branches, leave the same
-# four measures where they were. So does M3 part d1's linalg: 10^4 factorizations and solves on caller buffers, where
-# hisab's return a fresh Vec each call and ganita's solve leaves 8n bytes (ledger L4). M3's gate (part e) adds the
-# thirteen caller-storage distributions: 10^4 rounds of every call of each, codecs and Debug included. And M3 part d2's
-# MultivariateNormal, the one owned distribution: 10^4 rounds of its constructor, both densities, a draw, a clone and
-# its JSON both ways, each block freed by its drop, a tenth of them at d = 32 (a block over 4 KB, mapped and
-# unmapped). M4's gate (part c) adds every M4 call: the statistics, correlation, a KDE and a PCA built, written, read
-# back and dropped, the six tests, the intervals and a decoded TestResult's owned name, 10^4 rounds at up to 300 points.
-# M5's gate (part d) adds every M5 call: the fits, the time series, ARIMA and its codec, the Bayesian calls. M6's gate
-# (part c) adds every M6 call: a Markov chain and an HMM built, run, written, read back and dropped, and the Monte
-# Carlo calls with their McmcResults cloned, written, read back and dropped. M7's gate (part c) adds every M7 call:
-# the five soorat shapes and a histogram, a StatQuery over a recorded reply and its QueryResult, and the five tools.
+# Every M1 path that allocates, run 10^4 times after a warm-up: JSON decodes small and large (a large document's arena
+# is a freelist block of megabytes, mapped and unmapped each time), JSON writes, the error codec and SimpleRng's codec
+# both ways, both bridge fits, and nine nested pool claims (the ninth an overflow block). Afterwards the bump heap, the
+# freelist's arena cursor, the process's mapped size (/proc/self/statm, where the target has it) and the pool's claimed
+# slots must all be where they were: nothing an M1 call took stays taken. M2's special functions (M2 part c, its gate)
+# take nothing at all: 10^4 rounds of each of the fourteen, across their branches, leave the same four measures where
+# they were. So does M3 part d1's linalg: 10^4 factorizations and solves on caller buffers, where hisab's return a fresh
+# Vec each call (ledger L4). M3's gate (part e) adds the thirteen caller-storage distributions: 10^4 rounds of every
+# call of each, codecs and Debug included. And M3 part d2's MultivariateNormal, the one owned distribution: 10^4 rounds
+# of its constructor, both densities, a draw, a clone and its JSON both ways, each block freed by its drop, a tenth of
+# them at d = 32 (a block over 4 KB, which the freelist keeps for the next one). M4's gate (part c) adds every M4 call:
+# the statistics, correlation, a KDE and a PCA built, written, read back and dropped, the six tests, the intervals and a
+# decoded TestResult's owned name, 10^4 rounds at up to 300 points. M5's gate (part d) adds every M5 call: the fits, the
+# time series, ARIMA and its codec, the Bayesian calls. M6's gate (part c) adds every M6 call: a Markov chain and an HMM
+# built, run, written, read back and dropped, and the Monte Carlo calls with their McmcResults cloned, written, read
+# back and dropped. M7's gate (part c) adds every M7 call: the five soorat shapes and a histogram, a StatQuery over a
+# recorded reply and its QueryResult, and the five tools.
 
 include "tests/lib.cyr"
 

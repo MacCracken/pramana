@@ -88,6 +88,11 @@ complements), not from glibc. Every CDF and p-value inherits them.
       on) are first generated on the finished T1.
   - Results differ from Rust 1.3.0 in the last digits wherever Rust was less accurate. ADR 007 rows 12–13 name this.
 
+**Amended 2026-12-24** (2.0.3). The correctly rounded functions are ganita's tier, `ganita_f64_<f>_cr`, which shipped in
+ganita 1.3.0 from the same sources as the vendored set it replaces. Every golden row kept its bits. The special
+functions stay pramana's, with kimiya's double-double ln and exp cores under them, until ganita takes them on (ledger
+L8). erf and erfc use the stdlib's `f64_fma` in place of an exact fma in software.
+
 ## Alternatives considered
 
 - **T0 only** (Rust's algorithms on correctly rounded primitives): leaves every error above in place. Fixing them in

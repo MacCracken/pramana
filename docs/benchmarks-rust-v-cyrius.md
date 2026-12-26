@@ -1086,3 +1086,42 @@ code change moved by up to ±4%, and the `ln_beta` rows by up to 31%.
   stop at a zero term now. The 28 rows' value digests are identical before and after, so the bits are unchanged.
 - **The `QueryResult` row** was an insertion sort of a reply's values, quadratic on keys in descending order. It is a
   bottom-up merge sort now.
+
+## 2.0.3: cyrius 6.7.24, and the libraries in place of the stand-ins (2026-12-24)
+
+2.0.2 on cyrius 6.7.18 against 2.0.3 on 6.7.24, the Cyrius port's own rows, old and new interleaved and pinned to one
+core, two to five rounds each, the least of them kept. The box was busy (load average 17 to 61), so the times are up to
+twice this file's earlier ones and the ratio is the figure to read. Every sum, digest and hash the benches print is
+2.0.2's.
+
+| Row | 2.0.2 | 2.0.3 | 2.0.3 / 2.0.2 |
+|---|---|---|---|
+| `special/erf`, \|x\| < 0.84375 | 1.19 µs | 0.26 µs | 0.21 |
+| `special/erfc`, 2.857 ≤ x < 27 | 4.85 µs | 0.85 µs | 0.18 |
+| `special/normal_cdf`, z ∈ [−10, 10) | 2.76 µs | 0.64 µs | 0.23 |
+| `special/ln_gamma`, x ∈ [0.5, 10) | 362 ns | 173 ns | 0.48 |
+| `special/gamma_inc`, a ∈ [0.5, 10), x ∈ [0.1, 20) | 15.2 µs | 8.9 µs | 0.58 |
+| `special/beta_inc`, a and b ∈ [0.5, 10), x at the mean | 40.3 µs | 21.1 µs | 0.52 |
+| `fmtf/to_json`, any finite bits | 30.1 µs | 8.4 µs | 0.28 |
+| `json`, read a `Vec<f64>` of 100 | 157 µs | 66 µs | 0.42 |
+| `json`, write it | 694 µs | 230 µs | 0.33 |
+| `json`, read a `Normal` | 3.4 µs | 2.0 µs | 0.61 |
+| `json`, read a string of 8 × `abc\n\u00e9\"xyz` | 4.7 µs | 4.8 µs | 1.02 |
+| `descriptive/mode_10000` | 1.55 ms | 0.84 ms | 0.54 |
+| `hypothesis/ks_two_sample_1000` | 458 µs | 246 µs | 0.54 |
+| `crmath/exp`, x ∈ [−20, 20) | 95 ns | 74 ns | 0.78 |
+| `crmath/powf`, x ∈ [0.5, 2), y ∈ [−10, 10) | 265 ns | 166 ns | 0.63 |
+| `crmath/tan`, x ∈ [−10, 10) | 387 ns | 264 ns | 0.68 |
+| `mathx/powi(25)`, its source unchanged | 44 ns | 27 ns | 0.61 |
+
+**Findings.**
+- **Over the 169 rows** the median ratio is 0.70. `powi` and the Cholesky pair, whose source did not change, moved as
+  much (0.61 to 0.85), so most of that is the compiler's.
+- **erf, erfc and Φ are four to six times faster:** `f64_fma` is one hardware instruction on this box, where an exact
+  fma was a Dekker product and a round-to-odd sum.
+- **JSON and float text:** one pass over a document in place of two, and `lib/float_text.cyr`'s printer in place of a
+  bignum digit search.
+- **The rows that read slower are not.** By the clock 19 rows came out above 1.00: 18 of `dist.bcyr`'s, nine of them by
+  10 to 35%, timed while the load climbed past 60, and the JSON string above. Counted one at a time in user-mode cycles,
+  which a neighbour's load moves far less, all 19 take 0.62 to 0.84 of 2.0.2's cycles, and 0.54 to 0.67 of its
+  instructions.

@@ -123,7 +123,7 @@ fn _pmn_kde_check_data(data, n): i64 {
 fn _pmn_kde_fill(out: *PmnKernelDensity, data, n, h: f64, k): i64 {
     var blk = fl_alloc(n * 8);
     if (blk == 0) { return PMN_ERR_OUT_OF_MEMORY; }
-    _pmn_copy_words(blk, data, n);
+    memcpy(blk, data, n * 8);
     out.n = n;
     out.data = blk;
     out.bandwidth = h;
@@ -165,7 +165,7 @@ fn PmnKernelDensity_silverman(out: *PmnKernelDensity, data, n, kernel): i64 {
     var spread: f64 = s;
     if (iq > 0.0) {
         var q: f64 = iq / 1.34;
-        spread = _pmn_min(s, q);
+        spread = f64_min(s, q);
     }
     var nf: f64 = f64_from(n);
     var p: f64 = _pmn_powf(nf, -0.2);
@@ -214,7 +214,7 @@ impl PmnKernelDensity {
     #must_use
     fn evaluate(self, x: f64): f64 {
         if (self == 0 || self.data == 0) {
-            var bad: f64 = _PMN_F64_NAN;
+            var bad: f64 = F64_NAN;
             return bad;
         }
         var n = self.n;

@@ -19,10 +19,10 @@
 #   continued fraction in double-double, with the smaller of x and y exact and a power-series complement for small
 #   shapes (src/betainc.cyr), within 8 ulp; Rust's form (a4, T0) past 1e9.
 # The coefficients are src/constants.cyr's, generated from rust-old/src and proven against the oracle (M0 step 6). The
-# primitives are exp, ln, ln_1p and sin, each correctly rounded (src/crmath.cyr, src/crmath_ext.cyr), and sqrt and
-# cbrt. 1.3.0's math.rs is crate-private, so these names are too (`_pmn_`).
+# primitives are exp, ln, ln_1p and sin, each correctly rounded (src/mathx.cyr), and sqrt and cbrt. 1.3.0's math.rs is
+# crate-private, so these names are too (`_pmn_`).
 #
-# UPSTREAM(L8): ganita:docs/development/issues/2026-11-15-special-functions-scope-request.md
+# UPSTREAM(L8): ganita:docs/development/issues/archived/2026-11-15-special-functions-scope-request.md
 #   replace with ganita's special functions if it takes them on; parity: every special row, and every *.ref.tsv row
 
 # erf(x), correctly rounded (T1, M2 part b1): CORE-MATH's algorithm. ±1 at ±∞, and a NaN returned as x + x.
@@ -145,8 +145,8 @@ fn _pmn_ln_gamma_kernel(a: f64, x: f64): f64 {
 # never cancel.
 #must_use
 fn _pmn_ln_beta(a: f64, b: f64): f64 {
-    var p: f64 = _pmn_min(a, b);
-    var q: f64 = _pmn_max(a, b);
+    var p: f64 = f64_min(a, b);
+    var q: f64 = f64_max(a, b);
     if (p >= 10.0) {
         var pq: f64 = p + q;
         var sp: f64 = _pmn_stirling_error(p);
@@ -206,8 +206,8 @@ fn _pmn_iteration_budget(shape: f64): i64 {
     var t: f64 = 20.0 * root;
     var b: f64 = 200.0 + t;
     var mx: f64 = _PMN_MATH_MAX_ITERATIONS;
-    var m: f64 = _pmn_min(b, mx);
-    return _pmn_sat_usize(m);
+    var m: f64 = f64_min(b, mx);
+    return f64_to_u64_sat(m);
 }
 
 # (P(a, x), Q(a, x)) within 4 ulp for a in [1e-3, 1e5] (T1, M2 part b4; ADR 009): probe P9's form up to a = 10⁹,
@@ -219,11 +219,11 @@ fn _pmn_iteration_budget(shape: f64): i64 {
 #must_use
 fn _pmn_gamma_inc(a: f64, x: f64): (f64, f64) {
     if (x != x || a != a || a <= 0.0) {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return (nan, nan);
     }
     if (x <= 0.0) { return (0.0, 1.0); }
-    var inf: f64 = _PMN_F64_INFINITY;
+    var inf: f64 = F64_INFINITY;
     if (x == inf) { return (1.0, 0.0); }
     if (a == inf) { return (0.0, 1.0); }
     var wh: f64 = _PMN_MATH_GAMMA_WILSON_HILFERTY_SHAPE;
@@ -321,7 +321,7 @@ fn _pmn_beta_cf(a: f64, b: f64, x: f64, y: f64): f64 {
 
     var tiny: f64 = _PMN_MATH_LENTZ_TINY;
     var eps: f64 = _PMN_MATH_CONVERGENCE_EPS;
-    var mab: f64 = _pmn_max(a, b);
+    var mab: f64 = f64_max(a, b);
     var n = _pmn_iteration_budget(mab);
     var c: f64 = 1.0;
     # 1 − (a + b)x/(a + 1), written with y = 1 − x so it does not cancel as x → 1.
@@ -385,7 +385,7 @@ fn _pmn_beta_cf(a: f64, b: f64, x: f64, y: f64): f64 {
         if (dma < eps) { break; }
     }
     var r: f64 = prefix * h2;
-    return _pmn_clamp(r, 0.0, 1.0);
+    return f64_clamp(r, 0.0, 1.0);
 }
 
 # (I_x(a, b), 1 − I_x(a, b)) within 8 ulp for a and b in [1e-3, 1e5] (T1, M2 part b5; ADR 009): up to max(a, b) =
@@ -400,11 +400,11 @@ fn _pmn_beta_cf(a: f64, b: f64, x: f64, y: f64): f64 {
 # the two from the smaller. (NaN, NaN) for any NaN argument or a shape ≤ 0; (0, 1) for x ≤ 0; (1, 0) for y ≤ 0.
 #must_use
 fn _pmn_beta_inc(a: f64, b: f64, x: f64, y: f64): (f64, f64) {
-    var nan: f64 = _PMN_F64_NAN;
+    var nan: f64 = F64_NAN;
     if (x != x || y != y || a != a || b != b || a <= 0.0 || b <= 0.0) { return (nan, nan); }
     if (x <= 0.0) { return (0.0, 1.0); }
     if (y <= 0.0) { return (1.0, 0.0); }
-    var inf: f64 = _PMN_F64_INFINITY;
+    var inf: f64 = F64_INFINITY;
     if (a == inf || b == inf) { return (nan, nan); }
     var big: f64 = 1000000000.0;                # 1e9, gamma_inc's T1 limit too
     if (a <= big && b <= big) {

@@ -1,7 +1,8 @@
 """`math.tsv`: what Rust std returns for every f64 operation 1.3.0's library code uses (port plan §5 step 5, §8.1), from
 validate.py's models: the exact operations (class A), the powi expansions (B), and glibc's transcendentals, which
 are 1.3.0's bits (C; validate.py writes the correctly rounded rows the port is held to, math.cr.tsv). Rust's max and
-min return the second operand when the two are equal (±0 against ∓0), as the port's `_pmn_max` does."""
+min return the second operand when the two are equal (±0 against ∓0), as the stdlib's `f64_max` and `f64_min`, the
+port's, do."""
 import math
 
 from .grids import MIN_POSITIVE, NAN, INF, MAXF, Rng, pow2, specials

@@ -189,7 +189,7 @@ fn pmn_combinations(n, r, out: *PmnU128): i64 {
 #must_use
 fn pmn_stirling_approx(n): f64 {
     if (n == 0) { return 1.0; }
-    var nf: f64 = _pmn_u64_to_f64(n);
+    var nf: f64 = f64_from_u64(n);
     var pi: f64 = _PMN_F64_PI;
     var e: f64 = _PMN_F64_E;
     var two_pi: f64 = 2.0 * pi;

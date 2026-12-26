@@ -12,65 +12,35 @@ is the Cyrius port of 1.3.0 (M0–M8 of the [port plan](pramana-port-plan.md)). 
 **New work's proof.** A function 1.3.0 doesn't have has no golden row to match. It is held to a Python model, with
 MPFR, exact arithmetic or NIST StRD as the reference (ADR 010). Its Class-C bound is set by
 [`port-parity.md`](port-parity.md)'s rule before its first comparison. The elementary functions stay correctly
-rounded, ADR 009's bounds are never loosened, and the bits stay the same on every target.
+rounded, ADR 009's bounds are never loosened, and the bits stay the same on every target
+(ADR 007 row 11).
 
 ## 2.0.x — finishing the port
 
 ### The 2.0.0 release
-- [ ] The zugot recipe. `~/Repos/zugot/marketplace/pramana.cyml` is at 2.0.0, with its sha256 still a TODO: fill it
-      from the release tarball's `SHA256SUMS`. Switching the recipe from the Rust 1.3.0 build to the Cyrius one is the
-      maintainer's call (port plan §12)
 - [ ] The 1.3.x deprecation notice on crates.io, pointing Rust users at 2.0.0 and
-      [`migration-2.0.md`](../guides/migration-2.0.md). This is the maintainer's (port plan §12). bodh, jivanu and
-      sangha stay on `pramana = "1"` until they port
+      [`migration-2.0.md`](../guides/migration-2.0.md). This is the maintainer's (port plan §12)
 
 ### Security
 - [ ] A Cyrius threat model. The 38 JSON readers and the `ai` HTTP client are the input surface. The Rust 1.3.0 model
       is at `rust-old/docs/development/threat-model.md`
 
 ### Verification
-- [ ] Make the vendored-source checks real in CI. `vendor_crmath.py`, `vendor_fmtf.py`, `vendor_coremath.py` and
-      `vendor_lgamma.py --check` all pass as unverified there, because CI has none of their sources: `../kimiya`,
-      `../impetus`, CORE-MATH's source in `build/coremath/`, and libm 0.2.16's source. CI should fetch each at its
-      pinned revision
+- [ ] Make the vendored-source checks real in CI. `vendor_crmath.py`, `vendor_coremath.py` and `vendor_lgamma.py
+      --check` all pass as unverified there, because CI has none of their sources: `../kimiya`, CORE-MATH's source in
+      `build/coremath/`, and libm 0.2.16's source. CI should fetch each at its pinned revision
 - [ ] Run `scripts/crverify/run.sh` (the port against MPFR at 1,024 bits, on all three targets) in CI, or on a
       schedule if it is too slow for every push. Today it runs by hand
-- [ ] `f64::cbrt` on a signaling NaN returns it unquieted, where glibc, so 1.3.0, gives a quiet NaN. pramana's cbrt is
-      the stdlib's `ganita_f64_cbrt` (cyrius 6.7.18), so the fix is ganita's, filed when the stdlib pin moves. Every
-      other primitive quiets it since 2.0.2
-- [ ] `powf` and `atan2` with one quiet and one signaling NaN operand. Since 2.0.2 (kimiya 2.0.2's `x + y`), the NaN
-      that comes back is the target's choice: x86 keeps the first operand, aarch64 the first signaling one. These inputs
-      alone break "the same bits on every target" (port-parity §14; 12 of the 49 pairs of seven special values).
-      glibc does the same, so 1.3.0 differs between its targets there too. Decide between an ADR 007 row that accepts
-      it and a kimiya request for a target-independent choice
 
 ### Stand-ins, converted as their libraries ship (ADR 008)
-The conversion ledger is the port plan's §10: 16 rows, all open, with 25 `UPSTREAM` notes in `src/`. Each row converts
-when its library ships, and its parity rows are re-run then. A conversion that would move a row's bits becomes a 2.x
-item, with its ADR row.
-- [ ] ganita: the correctly rounded tier (L1), the `_into` Cholesky solve (L4), and the special functions if ganita
-      takes them (L8)
-- [ ] hisab: the polynomial least squares (L5), and `eigen_symmetric` with a tolerance and caller scratch (L6)
-- [ ] The cyrius stdlib:
-  - Rust's NaN rule for min and max, a trunc-based fract, and an unsigned u64 → f64 (L2);
-  - a stable sort on raw words (L3);
-  - `#derive` JSON with a validation hook (L7);
-  - `#derive(Debug)` and a shortest printer, with bayan (L10);
-  - a scalar fma (L12);
-  - `vec_push_a` and `str_builder` forms that return −1 instead of aborting (L13, L14);
-  - a word-wise `memcpy` (L15);
-  - a float parser that takes any exponent (L16: `_f64_parse_n` drops exponent digits past six).
-- [ ] bayan: u64 nodes, signed zero and strict strings (L11)
-- [ ] hoosh: a client bundle (L9)
-- [ ] The seven requests filed with no stand-in (port plan §10). When each one ships, its workaround is retired:
-  - the closure-capture rule (port plan §8.3, cyrius);
-  - the `include "lib/alloc.cyr"` in files that `cyrius lint` compiles alone (cyrius);
-  - the freelist's mmap per large block: 36 µs per MVN new and drop at d = 32 (cyrius);
-  - bayan's opt-in for unread members and its nesting cap. 35 of the 1,495 serde_json documents that 1.3.0 reads are
-    refused until it ships (ADR 007 row 16), so the fix restores 1.3.0's behavior;
-  - sandhi's static data: `tests/ai_sandhi.tcyr` builds the transport in a binary of its own until then;
-  - sandhi's `Host` header for a non-default port, built on the default heap whatever the arena: about 424 bytes an
-    exchange are left on the consumer's heap until then (`tests/ai_sandhi.tcyr`'s heap bound).
+The conversion ledger is the port plan's §10: 16 rows, 12 of them closed. The four open ones have 10 `UPSTREAM` notes in
+`src/`. A conversion that would move a row's bits is a 2.x item, with its ADR row.
+- [ ] ganita: the special functions (L8). ganita has them in scope for later, when a second consumer needs them;
+      brahmanda and khanij copy pramana's erf, erfc and incomplete gamma today
+- [ ] hisab (L5, L6) and hoosh (L9) have shipped what was asked. Taking it is 2.1.0's, below
+- [ ] sandhi's static data (port plan §10, still open): the `[lib.ai]` sources and sandhi together have 151,424 bytes of
+      it, past the compiler's 131,072-byte advisory, most of it in globals no code reaches. `[build] dce = true` drops
+      those in a build; `cyrius test` keeps them, so `tests/ai_sandhi.tcyr` builds the transport in a binary of its own
 
 ## 2.1.0 — accuracy, and the AI client's tools
 
@@ -90,9 +60,14 @@ MPFR or NIST StRD in [`port-parity.md`](port-parity.md) §9–§11. Fixing one m
 - [ ] Compensated or shifted sums for the means and the sums of squares (M4 part c; port-parity §10.3).
       `one_way_anova` keeps 6.5–8.8 digits on the average-difficulty sets. On SmLs07–09, whose values sit near 10¹²,
       it keeps −0.9 to 4.3. The population variance keeps 8.3 digits on NumAcc4
-- [ ] A centered, scaled Householder QR for the polynomial fit (M5 part d; port-parity §11.2). hisab's Gram–Schmidt on
-      the raw Vandermonde matrix keeps 4.0 digits of Filip's worst coefficient (degree 10), and 6.5–10.9 digits of
-      Wampler1–5's (degree 5)
+- [ ] hisab's polynomial fit (M5 part d; port-parity §11.2; ledger L5). hisab 1.4.0's Gram–Schmidt on the raw
+      Vandermonde matrix, which pramana transcribes, keeps 4.0 digits of Filip's worst coefficient (degree 10), and
+      6.5–10.9 digits of Wampler1–5's (degree 5). hisab 3.6.0's `least_squares_poly` fits orthogonal polynomials in
+      double-double and allocates nothing; by its own changelog it gives Wampler1's six coefficients exactly. Nothing
+      blocks it now. What is left: hisab as a dependency (its bundle is 4.4 MB, and the port has none; port plan §8.2),
+      the reference rows, and the ADR row
+- [ ] hisab's `eigen_symmetric_tol` for the PCA (ledger L6), with the fit: a relative tolerance, where the transcribed
+      Jacobi's is absolute, and a budget whose end is reported
 
 ### Distributions (M3; port-parity §9)
 - [ ] Weibull: the variance cancels for large k (1.3.0 and 2.0.0 are both noise from k = 10¹⁰), and the moments
@@ -117,6 +92,9 @@ MPFR or NIST StRD in [`port-parity.md`](port-parity.md) §9–§11. Fixing one m
   - send the five tools in OpenAI's tool-calling form;
   - run the returned call through `_pmn_ai_execute_tool`;
   - send the follow-up request.
+
+      Nothing blocks it now: hoosh 2.13.2's client bundle, `dist/hoosh-client.cyr`, sends tools and parses their calls
+      (ledger L9). It posts through sandhi itself, so what a `HooshClient`'s own transport becomes is part of the design
 
 ## 2.2.0 — distributions
 - [ ] Log-Normal
@@ -180,7 +158,8 @@ MPFR or NIST StRD in [`port-parity.md`](port-parity.md) §9–§11. Fixing one m
 - [ ] Change point detection
 
 ### Signal processing
-These need an FFT from an AGNOS library. Since the port, pramana has no hisab dependency (port plan §8.2).
+These need an FFT. hisab has one (`num_fft`, `num_ifft`, `num_dct`), but since the port pramana has no hisab dependency
+(port plan §8.2); 2.1.0's polynomial fit would bring it.
 - [ ] Spectral density estimation (periodogram, Welch's method)
 - [ ] Cross-correlation function
 - [ ] Coherence

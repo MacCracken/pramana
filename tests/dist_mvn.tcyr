@@ -159,8 +159,8 @@ fn rust_tests(mean, cov, x): i64 {
     assert(is_ok(t5) == 1 && is_ok(t6) == 1 && f64_abs(d5) < 0.0000000001, "mvn_log_pdf_consistency");
     e = PmnMultivariateNormal_drop(&m);
     # constructors_reject_non_finite_parameters
-    var nan: f64 = _PMN_F64_NAN;
-    var inf: f64 = _PMN_F64_INFINITY;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
     z = put(mean, 0, nan) + put(cov, 0, 1.0);
     assert_eq(PmnMultivariateNormal_new(&m, mean, 1, cov, 1, 1), PMN_ERR_INVALID_PARAMETER, "a NaN mean element");
     z = put(mean, 0, 0.0) + put(cov, 0, nan);
@@ -267,7 +267,7 @@ fn codec_tests(mean, cov): i64 {
 fn constructor_tests(mean, cov, x): i64 {
     test_group("the constructor: its order, the buffer rules, a refusal writing nothing");
     var m: PmnMultivariateNormal;
-    var nan: f64 = _PMN_F64_NAN;
+    var nan: f64 = F64_NAN;
     var z = put(mean, 0, 1.0) + put(mean, 1, 2.0) + cov2(cov, 4.0, 1.0, 1.0, 9.0);
     assert_eq(PmnMultivariateNormal_new(0, mean, 2, cov, 2, 2), PMN_ERR_INVALID_PARAMETER, "a null out");
     assert_eq(PmnMultivariateNormal_new(&m, 0, 2, cov, 2, 2), PMN_ERR_INVALID_PARAMETER, "a null mean");
@@ -388,7 +388,7 @@ fn life_tests(mean, cov, x): i64 {
 fn density_tests(mean, cov, x): i64 {
     test_group("log_pdf and pdf");
     var m: PmnMultivariateNormal;
-    var nan: f64 = _PMN_F64_NAN;
+    var nan: f64 = F64_NAN;
     var big: f64 = 1.0;
     for (var k = 0; k < 200; k = k + 1) { big = big * 10.0; }
     var z = put(mean, 0, 0.0) + put(mean, 1, 0.0) + ident(cov, 2, 1.0);
@@ -420,7 +420,7 @@ fn density_tests(mean, cov, x): i64 {
     var t6, v6 = m.pdf(x, 2);
     var l5: f64 = v5;
     var p6: f64 = v6;
-    assert(is_ok(t5) == 1 && bits(l5) == bits(_PMN_F64_NEG_INFINITY) && is_ok(t6) == 1 && bits(p6) == 0,
+    assert(is_ok(t5) == 1 && bits(l5) == bits(F64_NEG_INFINITY) && is_ok(t6) == 1 && bits(p6) == 0,
       "far out (1e200): the Mahalanobis term overflows, log density −∞, density +0");
     z = put(x, 1, nan);
     var t7, v7 = m.log_pdf(x, 2);

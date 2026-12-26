@@ -139,7 +139,7 @@ fn pmn_naive_bayes_classify(features, nf, priors, nc, rows, nr): Result {
         if (load64(rows + i * 16 + 8) != nf) { return Err(PMN_ERR_DIMENSION_MISMATCH); }
     }
     var best = 0;
-    var bl: f64 = _PMN_F64_NEG_INFINITY;
+    var bl: f64 = F64_NEG_INFINITY;
     var tiny: f64 = _PMN_BAYES_FLOOR;
     var lt: f64 = _pmn_ln(tiny);
     for (var c = 0; c < nc; c = c + 1) {

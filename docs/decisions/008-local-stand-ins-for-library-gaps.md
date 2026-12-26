@@ -36,6 +36,11 @@ algorithm, unless probe P5 shows the library gives 1.4.0's bits without allocati
 nearly everything ended up transcribed). The transcriptions live in `src/linalg.cyr`, so the library has no hisab
 dependency.
 
+**Amended 2026-12-24** (2.0.3). A row also closes when its library has shipped and pramana keeps its own code all the
+same, for a reason the row states: the Cholesky pair (L4), whose summation order ganita declined, and the JSON readers
+(L7), whose verdicts `#derive` doesn't give. The code then belongs to pramana and carries no `UPSTREAM(Ln)` note. A
+conversion that moves results waits for a minor release and its ADR row: L5 and L6.
+
 ## Consequences
 
 - **Positive.** No milestone waits on another project. Each library learns about its gap with real numbers.

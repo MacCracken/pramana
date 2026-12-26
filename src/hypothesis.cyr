@@ -673,11 +673,11 @@ fn pmn_one_way_anova(out: *PmnAnovaResult, groups, k, alpha: f64): i64 {
     var dfwf: f64 = f64_from(dfw);
     var msb: f64 = ssb / dfbf;
     var msw: f64 = ssw / dfwf;
-    var fs: f64 = _PMN_F64_INFINITY;
+    var fs: f64 = F64_INFINITY;
     if (msw > 0.0) { fs = msb / msw; }
     var cdf, sf = _pmn_f_cdf_sf(fs, dfbf, dfwf);
     var sfv: f64 = sf;
-    var p: f64 = _pmn_clamp(sfv, 0.0, 1.0);
+    var p: f64 = f64_clamp(sfv, 0.0, 1.0);
     out.ss_between = ssb;
     out.ss_within = ssw;
     out.ss_total = sst;
@@ -717,7 +717,7 @@ fn _pmn_kolmogorov_sf(lambda: f64): f64 {
         var r: f64 = s2p / lambda;
         var cdf: f64 = r * s3;
         var om: f64 = 1.0 - cdf;
-        var c1: f64 = _pmn_clamp(om, 0.0, 1.0);
+        var c1: f64 = f64_clamp(om, 0.0, 1.0);
         return c1;
     }
     var m2: f64 = -2.0 * lambda;
@@ -728,7 +728,7 @@ fn _pmn_kolmogorov_sf(lambda: f64): f64 {
     var t1: f64 = x - x4;
     var t2: f64 = t1 + x9;
     var tw: f64 = 2.0 * t2;
-    var c2: f64 = _pmn_clamp(tw, 0.0, 1.0);
+    var c2: f64 = f64_clamp(tw, 0.0, 1.0);
     return c2;
 }
 
@@ -761,8 +761,7 @@ fn _pmn_sorted_finite(data, n, err): (i64, i64) {
         store64(err, PMN_ERR_OUT_OF_MEMORY);
         return (0, 0 - 1);
     }
-    _pmn_copy_words(s, data, n);
-    _pmn_sort_f64(s, n, s + n * 8);
+    _pmn_sort_stable(s, data, n, s + n * 8);
     store64(err, PMN_ERR_NONE);
     return (s, slot);
 }
@@ -804,7 +803,7 @@ fn pmn_ks_two_sample(out: *PmnKsResult, a, na, b, nb, alpha: f64): i64 {
     while (ia < na && ib < nb) {
         var xa: f64 = load64(sa + ia * 8);
         var xb: f64 = load64(sb + ib * 8);
-        var v: f64 = _pmn_min(xa, xb);
+        var v: f64 = f64_min(xa, xb);
         var go = 1;
         while (go == 1 && ia < na) {
             var ya: f64 = load64(sa + ia * 8);
@@ -821,7 +820,7 @@ fn pmn_ks_two_sample(out: *PmnKsResult, a, na, b, nb, alpha: f64): i64 {
         var eb: f64 = fb / nbf;
         var de: f64 = ea - eb;
         var ad: f64 = f64_abs(de);
-        dmax = _pmn_max(dmax, ad);
+        dmax = f64_max(dmax, ad);
     }
     _pmn_scratch_give(sb, slot_b);
     _pmn_scratch_give(sa, slot_a);
@@ -854,17 +853,17 @@ fn pmn_ks_one_sample(out: *PmnKsResult, data, n, cdf, ctx, alpha: f64): i64 {
             _pmn_scratch_give(s, slot);
             return PMN_ERR_INVALID_PARAMETER;
         }
-        var tc: f64 = _pmn_clamp(th, 0.0, 1.0);
+        var tc: f64 = f64_clamp(th, 0.0, 1.0);
         var fi: f64 = f64_from(i);
         var fi1: f64 = f64_from(i + 1);
         var before: f64 = fi / nf;
         var after: f64 = fi1 / nf;
         var d1: f64 = after - tc;
         var a1: f64 = f64_abs(d1);
-        dmax = _pmn_max(dmax, a1);
+        dmax = f64_max(dmax, a1);
         var d2: f64 = tc - before;
         var a2: f64 = f64_abs(d2);
-        dmax = _pmn_max(dmax, a2);
+        dmax = f64_max(dmax, a2);
     }
     _pmn_scratch_give(s, slot);
     var p: f64 = _pmn_ks_pvalue(dmax, nf);
@@ -880,15 +879,15 @@ fn pmn_ks_one_sample(out: *PmnKsResult, data, n, cdf, ctx, alpha: f64): i64 {
 #must_use
 fn _pmn_t_quantile(p: f64, df: f64): f64 {
     if (p != p || df != df) {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     if (p <= 0.0) {
-        var ninf: f64 = _PMN_F64_NEG_INFINITY;
+        var ninf: f64 = F64_NEG_INFINITY;
         return ninf;
     }
     if (p >= 1.0) {
-        var inf: f64 = _PMN_F64_INFINITY;
+        var inf: f64 = F64_INFINITY;
         return inf;
     }
     var dp: f64 = p - 0.5;
@@ -909,7 +908,7 @@ fn _pmn_t_quantile(p: f64, df: f64): f64 {
         var s: f64 = lo + hi;
         var mid: f64 = 0.5 * s;
         var am: f64 = f64_abs(mid);
-        var sc: f64 = _pmn_max(am, 1.0);
+        var sc: f64 = f64_max(am, 1.0);
         var tol: f64 = 0.000000000001 * sc;
         var w: f64 = hi - lo;
         if (w < tol) { return mid; }
@@ -928,11 +927,11 @@ fn _pmn_t_quantile(p: f64, df: f64): f64 {
 fn _pmn_z_quantile(p: f64): f64 {
     if (p != p) { return p; }
     if (p <= 0.0) {
-        var ninf: f64 = _PMN_F64_NEG_INFINITY;
+        var ninf: f64 = F64_NEG_INFINITY;
         return ninf;
     }
     if (p >= 1.0) {
-        var inf: f64 = _PMN_F64_INFINITY;
+        var inf: f64 = F64_INFINITY;
         return inf;
     }
     var plow: f64 = _PMN_HYPOTHESIS_Z_QUANTILE_P_LOW;
@@ -1165,8 +1164,8 @@ fn pmn_ci_proportion(out: *PmnConfidenceInterval, successes, n, confidence_level
     if (_pmn_hyp_unit_open(confidence_level) != PMN_ERR_NONE) { return PMN_ERR_INVALID_PARAMETER; }
     if (n == 0) { return PMN_ERR_INVALID_SAMPLE; }
     if (_pmn_u64_lt(n, successes) == 1) { return PMN_ERR_INVALID_SAMPLE; }
-    var sf: f64 = _pmn_u64_to_f64(successes);
-    var nf: f64 = _pmn_u64_to_f64(n);
+    var sf: f64 = f64_from_u64(successes);
+    var nf: f64 = f64_from_u64(n);
     var ph: f64 = sf / nf;
     var alpha: f64 = 1.0 - confidence_level;
     var ha: f64 = alpha / 2.0;
@@ -1179,7 +1178,7 @@ fn pmn_ci_proportion(out: *PmnConfidenceInterval, successes, n, confidence_level
     var margin: f64 = z * se;
     var l0: f64 = ph - margin;
     var h0: f64 = ph + margin;
-    var lo: f64 = _pmn_max(l0, 0.0);
-    var hi: f64 = _pmn_min(h0, 1.0);
+    var lo: f64 = f64_max(l0, 0.0);
+    var hi: f64 = f64_min(h0, 1.0);
     return _pmn_ci_fill(out, lo, hi, ph, confidence_level);
 }

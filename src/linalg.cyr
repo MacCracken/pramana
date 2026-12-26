@@ -5,22 +5,26 @@
 # Transcribed, term for term and in hisab's order, so every value is 1.4.0's bit for bit: each sum starts from the
 # matrix entry and subtracts the products k = 0, 1, … in turn; the diagonal is the correctly rounded √, an
 # off-diagonal entry one division. Both run on caller storage and allocate nothing (D11): hisab returns a fresh
-# `Vec<Vec<f64>>` each call, and ganita's solve leaves 8n bytes per call, which an MVN pdf in a loop would leak.
+# `Vec<Vec<f64>>` each call.
 # Matrices are flat row-major n × n f64 arrays, vectors n f64s.
 #
 # hisab's one error, `InvalidInput`, is PMN_ERR_INVALID_PARAMETER here; each caller maps it as 1.3.0 does
 # (MultivariateNormal to InvalidParameter, ARIMA to ComputationError, the logistic step to a stop). hisab's shape
 # checks (a ragged row, a b of another length) have no counterpart: a flat array with n cannot be ragged.
 #
-# UPSTREAM(L4): ganita:docs/development/issues/2026-11-15-mat-cholesky-solve-allocates-and-sums-in-another-order.md
-# ganita's `mat_cholesky_solve` allocates, and its `mat_cholesky` sums in another order (probe P5: up to 40 ulp from
-# 1.4.0). This stand-in goes when ganita has an allocation-free solve and the factor in this order, its rows re-run.
+# The stdlib has the pair too, `ganita_mat_cholesky` and `ganita_mat_cholesky_solve`, and pramana keeps this one (port
+# plan §10, L4): ganita sums each entry's products first and subtracts them once, a choice it keeps, which moves the
+# factor by up to 40 ulp from 1.4.0's (probe P5); and its solve refuses an infinite b, which a density at x = ±∞ passes,
+# and reads the whole factor for one at every call.
 #
 # The file is also the home of hisab 1.4.0's two other routines 1.3.0 calls, transcribed with their first callers:
-# UPSTREAM(L5): hisab:docs/development/issues/2026-11-15-no-polynomial-least-squares.md
-# `least_squares_poly` (modified Gram–Schmidt), with the polynomial regression;
-# UPSTREAM(L6): hisab:docs/development/issues/2026-11-15-eigen-symmetric-no-tolerance-budget-or-caller-scratch.md
-# `eigen_symmetric(tol, max_iter)` (cyclic Jacobi), with the PCA.
+# UPSTREAM(L5): hisab:docs/development/issues/archived/2026-11-15-no-polynomial-least-squares.md
+#   `least_squares_poly` (modified Gram–Schmidt), with the polynomial regression;
+# UPSTREAM(L6):
+#   hisab:docs/development/issues/archived/2026-11-15-eigen-symmetric-no-tolerance-budget-or-caller-scratch.md
+#   `eigen_symmetric(tol, max_iter)` (cyclic Jacobi), with the PCA.
+# hisab 3.6.0 has both, by other methods. Taking them needs a hisab dependency and moves the results from 1.3.0's, so it
+# waits for 2.1.0 (roadmap).
 
 # The largest n the Cholesky pair takes (and MultivariateNormal's d): n·n words then stay far inside the address space.
 # The Jacobi and the least squares size through `_pmn_sz_mul` instead, so they take any n whose words can exist, as
@@ -154,7 +158,7 @@ fn _pmn_eigen_symmetric(a, n, tol: f64, max_iter, vals, vecs): i64 {
     var np = v + nn * 8;
     var nq = np + n * 8;
     var ord = nq + n * 8;
-    _pmn_copy_words(w, a, nn);
+    memcpy(w, a, nn * 8);
     for (var z = 0; z < nn; z = z + 1) { store64(v + z * 8, 0); }
     for (var d = 0; d < n; d = d + 1) { store64(v + (d * n + d) * 8, 1.0); }
     var tol_sq: f64 = tol * tol;
@@ -197,8 +201,8 @@ fn _pmn_eigen_symmetric(a, n, tol: f64, max_iter, vals, vecs): i64 {
                         store64(np + i * 8, rp);
                         store64(nq + i * 8, rq);
                     }
-                    _pmn_copy_words(w + p * n * 8, np, n);
-                    _pmn_copy_words(w + q * n * 8, nq, n);
+                    memcpy(w + p * n * 8, np, n * 8);
+                    memcpy(w + q * n * 8, nq, n * 8);
                     for (var i2 = 0; i2 < n; i2 = i2 + 1) {
                         var wp: f64 = load64(w + (i2 * n + p) * 8);
                         var wq: f64 = load64(w + (i2 * n + q) * 8);

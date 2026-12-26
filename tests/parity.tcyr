@@ -26,7 +26,7 @@ include "tests/parity_core.cyr"
 include "tests/constants_rows.cyr"
 
 # ── cross-target digests (M0 step 8) ────────────────────────────────────────────────
-# A 64-bit FNV-1a fold of every output word the port returns for a function, in row order (pravash's). Run on x86_64
+# A 64-bit fold (`_par_dg_step`) of every output word the port returns for a function, in row order. Run on x86_64
 # ELF, x86_64 PE and aarch64: equal digests mean bit-identical results on every row, which ADR 007 row 11 promises and
 # histograms alone can't show. Slots 0–10 are the dispatched class-C functions, 11 the class-A/B math rows together,
 # 12 the constants, 13–16 the native-builtin shadows (which differ on aarch64 by design: there the builtins are the
@@ -56,12 +56,21 @@ fn _par_dg_slot(fp, fl): i64 {
     return 11;
 }
 
+# One digest step: FNV-1a's xor and multiply, then a right shift. The multiply carries a difference only upward, so
+# one in a word's top bit (an f64's sign) stayed in the digest's own top bit, and two of them cancelled: a sign flip
+# in an even number of results left the digest as it was. The shift brings the high bits down before the next multiply.
+#must_use
+fn _par_dg_step(h, v): i64 {
+    var x = (h ^ v) * 0x100000001b3;
+    return x ^ (x >> 29);
+}
+
 # Folds the got list into digest `slot`.
 fn _par_dg_fold(slot) {
     var at = &_par_dg + slot * 8;
     var h = load64(at);
     for (var k = 0; k < _par_got_n; k = k + 1) {
-        h = (h ^ load64(_par_got_v + k * 8)) * 0x100000001b3;
+        h = _par_dg_step(h, load64(_par_got_v + k * 8));
     }
     store64(at, h);
     return 0;
@@ -105,7 +114,7 @@ fn _par_constants(fp, fl): i64 {
     return _par_constant_row(load64(_par_in_v), load64(_par_in_l));
 }
 
-# `fmt` rows: serde_json's text for an f64 (`f64::to_json`), written by src/fmtf.cyr (M1 part d1; D5, ADR 007 row 7).
+# `fmt` rows: serde_json's text for an f64 (`f64::to_json`), as src/json.cyr writes it (M1 part d1; D5, ADR 007 row 7).
 # One builder serves every row (its length reset), so the replay leaves nothing per row on the heap.
 var _par_fmt_sb = 0;
 
@@ -114,15 +123,15 @@ fn _par_fmt(fp, fl): i64 {
     if (_par_fmt_sb == 0) { _par_fmt_sb = str_builder_new(); }
     store64(_par_fmt_sb + 8, 0);
     var x: f64 = _par_in(0);
-    _pmn_fmt_f64_json(_par_fmt_sb, x);
+    if (_pmn_json_w_f64(_par_fmt_sb, x) != PMN_ERR_NONE) { return 0 - 1; }
     _par_got_s(load64(_par_fmt_sb), load64(_par_fmt_sb + 8));
     return 1;
 }
 
 # `json::<T>` rows (input `s:<document>`): serde_json 1.0.154's reading of the document as T, through src/json.cyr's
-# pre-pass, document arena and readers (M1 parts d3a and d3b): the value types, two test structs (`Pair`, `Shapes`)
-# and 1.3.0's two enums (`Kernel`, `PramanaError`). A refusal anywhere is `E:Deserialize`: `_par_json` drops any
-# tokens a value appended before it failed.
+# document and readers (M1 parts d3a and d3b): the value types, two test structs (`Pair`, `Shapes`) and 1.3.0's two
+# enums (`Kernel`, `PramanaError`). A refusal anywhere is `E:Deserialize`: `_par_json` drops any tokens a value appended
+# before it failed.
 var _par_json_doc = 0;
 var _par_json_buf = 0;
 var _PAR_JSON_CAP = 65536;
@@ -1635,11 +1644,10 @@ fn _par_combinatorics(fp, fl): i64 {
 # names the rest of the port calls (M1 part c):
 # - the exact builtins sqrt, abs and floor;
 # - the fdlibm word operations, which the port writes inline: `bits >> 32` (logical) and `bits & 0xFFFFFFFF00000000`;
-# - the Rust-semantics helpers (ledger L2): min, max and clamp ignore a NaN as Rust does, fract is x − trunc(x),
+# - the stdlib functions with Rust's semantics: min, max and clamp ignore a NaN as Rust does, fract is x − trunc(x),
 #   is_nan, is_finite and total_cmp, `as usize` saturates, `u64 as f64` is unsigned, and powi is LLVM's
 #   square-and-multiply;
-# - the transcendentals, correctly rounded at 0 ulp (ADR 009): kimiya's exp, ln, exp_m1, powf, sin, cos and atan
-#   (src/crmath.cyr, part b1), pramana's own ln_1p, tan and log2 (src/crmath_ext.cyr, parts b2–b4), ganita's cbrt.
+# - the transcendentals, correctly rounded at 0 ulp (ADR 009): ganita's correctly rounded tier, through src/mathx.cyr.
 fn _par_math(fp, fl): i64 {
     var w = _par_in(0);
     var x: f64 = _par_in(0);
@@ -1648,11 +1656,11 @@ fn _par_math(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::floor") == 1) { var r: f64 = f64_floor(x); _par_got_f(r); return 1; }
     if (_par_eq(fp, fl, "f64::high_word") == 1) { _par_got_i(w >> 32); return 1; }
     if (_par_eq(fp, fl, "f64::low_masked") == 1) { _par_got_f(w & 0xFFFFFFFF00000000); return 1; }
-    if (_par_eq(fp, fl, "f64::fract") == 1) { var r: f64 = _pmn_fract(x); _par_got_f(r); return 1; }
-    if (_par_eq(fp, fl, "f64::is_nan") == 1) { _par_got_i(_pmn_is_nan(x)); return 1; }
+    if (_par_eq(fp, fl, "f64::fract") == 1) { var r: f64 = f64_fract_trunc(x); _par_got_f(r); return 1; }
+    if (_par_eq(fp, fl, "f64::is_nan") == 1) { _par_got_i(f64_is_nan(x)); return 1; }
     if (_par_eq(fp, fl, "f64::is_finite") == 1) { _par_got_i(_pmn_is_finite(x)); return 1; }
-    if (_par_eq(fp, fl, "f64::as_usize") == 1) { _par_got_i(_pmn_sat_usize(x)); return 1; }
-    if (_par_eq(fp, fl, "u64::as_f64") == 1) { var r: f64 = _pmn_u64_to_f64(w); _par_got_f(r); return 1; }
+    if (_par_eq(fp, fl, "f64::as_usize") == 1) { _par_got_i(f64_to_u64_sat(x)); return 1; }
+    if (_par_eq(fp, fl, "u64::as_f64") == 1) { var r: f64 = f64_from_u64(w); _par_got_f(r); return 1; }
     if (_par_eq(fp, fl, "f64::powi2") == 1) { var r: f64 = _pmn_powi(x, 2); _par_got_f(r); return 1; }
     if (_par_eq(fp, fl, "f64::powi3") == 1) { var r: f64 = _pmn_powi(x, 3); _par_got_f(r); return 1; }
     if (_par_eq(fp, fl, "f64::powi4") == 1) { var r: f64 = _pmn_powi(x, 4); _par_got_f(r); return 1; }
@@ -1672,12 +1680,12 @@ fn _par_math(fp, fl): i64 {
     if (_par_in_n < 2) { return 0; }
     var y: f64 = _par_in(1);
     if (_par_eq(fp, fl, "f64::powf") == 1) { var r: f64 = _pmn_powf(x, y); _par_got_f(r); return 1; }
-    if (_par_eq(fp, fl, "f64::max") == 1) { var r: f64 = _pmn_max(x, y); _par_got_f(r); return 1; }
-    if (_par_eq(fp, fl, "f64::min") == 1) { var r: f64 = _pmn_min(x, y); _par_got_f(r); return 1; }
-    if (_par_eq(fp, fl, "f64::total_cmp") == 1) { _par_got_i(_pmn_total_cmp(x, y)); return 1; }
+    if (_par_eq(fp, fl, "f64::max") == 1) { var r: f64 = f64_max(x, y); _par_got_f(r); return 1; }
+    if (_par_eq(fp, fl, "f64::min") == 1) { var r: f64 = f64_min(x, y); _par_got_f(r); return 1; }
+    if (_par_eq(fp, fl, "f64::total_cmp") == 1) { _par_got_i(f64_total_cmp(x, y)); return 1; }
     if (_par_in_n < 3) { return 0; }
     var z: f64 = _par_in(2);
-    if (_par_eq(fp, fl, "f64::clamp") == 1) { var r: f64 = _pmn_clamp(x, y, z); _par_got_f(r); return 1; }
+    if (_par_eq(fp, fl, "f64::clamp") == 1) { var r: f64 = f64_clamp(x, y, z); _par_got_f(r); return 1; }
     return 0;
 }
 
@@ -2383,7 +2391,7 @@ fn _par_cdf_std_normal(ctx, x: f64): f64 {
 }
 
 fn _par_cdf_uniform01(ctx, x: f64): f64 {
-    var r: f64 = _pmn_clamp(x, 0.0, 1.0);
+    var r: f64 = f64_clamp(x, 0.0, 1.0);
     return r;
 }
 
@@ -2403,10 +2411,10 @@ fn _par_cdf_overshoot(ctx, x: f64): f64 {
 
 fn _par_cdf_nan_at_half(ctx, x: f64): f64 {
     if (x == 0.5) {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
-    var r: f64 = _pmn_clamp(x, 0.0, 1.0);
+    var r: f64 = f64_clamp(x, 0.0, 1.0);
     return r;
 }
 
@@ -3201,7 +3209,7 @@ fn _par_mc_f(ctx, x: f64): f64 {
 # the mixture ln(e^(−(x−2)²/2) + e^(−(x+2)²/2)), Rosenbrock's scaled, always −∞, flat. ctx holds the id.
 fn _par_mc_target(ctx, xs, dim): f64 {
     var tid = load64(ctx);
-    var ninf: f64 = _PMN_F64_NEG_INFINITY;
+    var ninf: f64 = F64_NEG_INFINITY;
     if (tid == 0 || tid == 1) {
         var s: f64 = 0.0;
         for (var k = 0; k < dim; k = k + 1) {
@@ -3224,7 +3232,7 @@ fn _par_mc_target(ctx, xs, dim): f64 {
         }
         if (inside == 1) { return 0.0; }
         if (tid == 2) { return ninf; }
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x0: f64 = load64(xs);
@@ -3271,8 +3279,8 @@ fn _par_mc_target(ctx, xs, dim): f64 {
 # Box–Muller's normal from a conditional's dyn draws, as `standard_normal`.
 fn _par_mc_normal(rp: *PmnRngRef): f64 {
     var d1: f64 = rp.o.next_f64();
-    var mp: f64 = _PMN_F64_MIN_POSITIVE;
-    var u1: f64 = _pmn_max(d1, mp);
+    var mp: f64 = F64_MIN_POSITIVE;
+    var u1: f64 = f64_max(d1, mp);
     var u2: f64 = rp.o.next_f64();
     var l: f64 = _pmn_ln(u1);
     var a: f64 = -2.0 * l;
@@ -4191,7 +4199,7 @@ fn _par_c_gamma_region(): i64 {
     var a: f64 = _par_in(0);
     var x: f64 = _par_in(1);
     var wh: f64 = _PMN_MATH_GAMMA_WILSON_HILFERTY_SHAPE;
-    var inf: f64 = _PMN_F64_INFINITY;
+    var inf: f64 = F64_INFINITY;
     if (a > 0.0 && a <= wh && x > 0.0 && x < inf) {
         var lo: f64 = 0.001;
         var hi: f64 = 100000.0;
@@ -4281,16 +4289,16 @@ fn _par_module_done(mp, ml) {
     }
     if (_par_eq(mp, ml, "constants") == 1) { _par_dg_print(12, "const"); }
     if (_par_eq(mp, ml, "math") != 1) { return leak; }
-    _par_dg_print(0, "f64::exp (_pmn_km_cr_exp)");
-    _par_dg_print(1, "f64::ln (_pmn_km_cr_ln)");
-    _par_dg_print(2, "f64::ln_1p (_pmn_cr_log1p)");
-    _par_dg_print(3, "f64::exp_m1 (_pmn_km_cr_expm1)");
-    _par_dg_print(4, "f64::powf (_pmn_km_cr_pow)");
-    _par_dg_print(5, "f64::sin (_pmn_km_cr_sin)");
-    _par_dg_print(6, "f64::cos (_pmn_km_cr_cos)");
-    _par_dg_print(7, "f64::tan (_pmn_cr_tan)");
-    _par_dg_print(8, "f64::atan (_pmn_km_cr_atan2)");
-    _par_dg_print(9, "f64::log2 (_pmn_cr_log2)");
+    _par_dg_print(0, "f64::exp (_pmn_exp)");
+    _par_dg_print(1, "f64::ln (_pmn_ln)");
+    _par_dg_print(2, "f64::ln_1p (_pmn_ln_1p)");
+    _par_dg_print(3, "f64::exp_m1 (_pmn_exp_m1)");
+    _par_dg_print(4, "f64::powf (_pmn_powf)");
+    _par_dg_print(5, "f64::sin (_pmn_sin)");
+    _par_dg_print(6, "f64::cos (_pmn_cos)");
+    _par_dg_print(7, "f64::tan (_pmn_tan)");
+    _par_dg_print(8, "f64::atan");
+    _par_dg_print(9, "f64::log2 (_pmn_log2)");
     _par_dg_print(10, "f64::cbrt (ganita_f64_cbrt)");
     _par_dg_print(11, "class A/B math rows");
     _par_dg_print(13, "shadow: f64_exp (native)");

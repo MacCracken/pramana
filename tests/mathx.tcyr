@@ -1,8 +1,9 @@
-# mathx.tcyr — the Rust f64 surface of src/mathx.cyr (M1 part c; port plan §8.1).
+# mathx.tcyr — the Rust f64 surface: src/mathx.cyr's functions, and the stdlib's own that the port calls in Rust's place
+# (M1 part c; port plan §8.1).
 #
-# tests/parity.tcyr replays every row of tests/golden/math.tsv through these helpers. These tests name the semantics
-# each one exists for, where the stdlib differs (port-parity §1), and the cases the corpus doesn't reach: a negative
-# powi, the u64 conversion's ties above 2^63, NaN's place in the total order.
+# tests/parity.tcyr replays every row of tests/golden/math.tsv through them. These tests name the semantics the port
+# needs of each, and the cases the corpus doesn't reach: a negative powi, the u64 conversion's ties above 2^63, NaN's
+# place in the total order.
 
 include "tests/lib.cyr"
 
@@ -17,31 +18,35 @@ fn is_bits(x: f64, w): i64 {
     return 0;
 }
 
-# pramana's own correctly rounded entry `id` at x (src/crmath_ext.cyr, which jivanu, jantu, bodh, sangha and ganita
-# copy): 0–2 log1p, its `_fast` and its `_acc`; 3–5 tan; 6–8 log2. Returns (the result's bits, the `_fast` flag, or 1).
-fn own_entry(id, x: f64): (i64, i64) {
-    if (id == 0) { var r0: f64 = _pmn_cr_log1p(x); return (load64(&r0), 1); }
-    if (id == 1) { var a1, o1 = _pmn_cr_log1p_fast(x); var r1: f64 = a1; return (load64(&r1), o1); }
-    if (id == 2) { var r2: f64 = _pmn_cr_log1p_acc(x); return (load64(&r2), 1); }
-    if (id == 3) { var r3: f64 = _pmn_cr_tan(x); return (load64(&r3), 1); }
-    if (id == 4) { var a4, o4 = _pmn_cr_tan_fast(x); var r4: f64 = a4; return (load64(&r4), o4); }
-    if (id == 5) { var r5: f64 = _pmn_cr_tan_acc(x); return (load64(&r5), 1); }
-    if (id == 6) { var r6: f64 = _pmn_cr_log2(x); return (load64(&r6), 1); }
-    if (id == 7) { var a7, o7 = _pmn_cr_log2_fast(x); var r7: f64 = a7; return (load64(&r7), o7); }
-    var r8: f64 = _pmn_cr_log2_acc(x);
-    return (load64(&r8), 1);
+# The surface's transcendental `id` at x, and powf's two sides at a quiet operand: 0 exp, 1 exp_m1, 2 ln, 3 ln_1p,
+# 4 log2, 5 sin, 6 cos, 7 tan, 8 atan, 9 cbrt, 10 x^2, 11 2^x.
+fn surface(id, x: f64): i64 {
+    var two: f64 = 2.0;
+    var r: f64 = 0.0;
+    if (id == 0) { r = _pmn_exp(x); }
+    if (id == 1) { r = _pmn_exp_m1(x); }
+    if (id == 2) { r = _pmn_ln(x); }
+    if (id == 3) { r = _pmn_ln_1p(x); }
+    if (id == 4) { r = _pmn_log2(x); }
+    if (id == 5) { r = _pmn_sin(x); }
+    if (id == 6) { r = _pmn_cos(x); }
+    if (id == 7) { r = _pmn_tan(x); }
+    if (id == 8) { r = _pmn_atan(x); }
+    if (id == 9) { r = _pmn_cbrt(x); }
+    if (id == 10) { r = _pmn_powf(x, two); }
+    if (id == 11) { r = _pmn_powf(two, x); }
+    return load64(&r);
 }
 
-# The number of the nine NaNs at `nans` for which own entry `id` gives other than the NaN quieted (quiet bit 2^51 set,
-# sign and payload kept, so a quiet NaN comes back as it is), or a `_fast` flag other than 1.
-fn own_entry_misses(id, nans): i64 {
+# The number of the nine NaNs at `nans` for which `surface` id gives other than the NaN quieted (quiet bit 2^51 set,
+# sign and payload kept, so a quiet NaN comes back as it is).
+fn surface_misses(id, nans): i64 {
     var miss = 0;
     for (var k = 0; k < 9; k = k + 1) {
         var b = load64(nans + k * 8);
         var x: f64 = 0.0;
         store64(&x, b);
-        var got, ok = own_entry(id, x);
-        if (got != (b | 0x0008000000000000) || ok != 1) { miss = miss + 1; }
+        if (surface(id, x) != (b | 0x0008000000000000)) { miss = miss + 1; }
     }
     return miss;
 }
@@ -57,28 +62,29 @@ fn main() {
     var one: f64 = 1.0;
 
     test_group("min and max ignore a NaN on either side");
-    assert(is_bits(_pmn_max(one, nan), 0x3FF0000000000000) == 1, "max(1, NaN) = 1 (f64_max gives NaN)");
-    assert(is_bits(_pmn_max(nan, one), 0x3FF0000000000000) == 1, "max(NaN, 1) = 1");
-    assert(is_bits(_pmn_min(one, nan), 0x3FF0000000000000) == 1, "min(1, NaN) = 1 (f64_min gives NaN)");
-    assert(_pmn_is_nan(_pmn_max(nan, nan)) == 1, "max(NaN, NaN) is NaN");
-    assert(is_bits(_pmn_max(pz, nz), 0x8000000000000000) == 1, "max(+0, −0) = −0, the second operand (maxsd)");
-    assert(is_bits(_pmn_min(nz, pz), 0x0000000000000000) == 1, "min(−0, +0) = +0, the second operand (minsd)");
+    assert(is_bits(f64_max(one, nan), 0x3FF0000000000000) == 1, "max(1, NaN) = 1");
+    assert(is_bits(f64_max(nan, one), 0x3FF0000000000000) == 1, "max(NaN, 1) = 1");
+    assert(is_bits(f64_min(one, nan), 0x3FF0000000000000) == 1, "min(1, NaN) = 1");
+    assert(f64_is_nan(f64_max(nan, nan)) == 1, "max(NaN, NaN) is NaN");
+    assert(is_bits(f64_max(pz, nz), 0x8000000000000000) == 1, "max(+0, −0) = −0, the second operand (maxsd)");
+    assert(is_bits(f64_min(nz, pz), 0x0000000000000000) == 1, "min(−0, +0) = +0, the second operand (minsd)");
 
     test_group("clamp");
     var lo: f64 = -1.0;
     var hi: f64 = 2.0;
     var big: f64 = 5.0;
-    assert(is_bits(_pmn_clamp(big, lo, hi), bits(hi)) == 1, "clamp(5, −1, 2) = 2");
-    assert(_pmn_is_nan(_pmn_clamp(nan, lo, hi)) == 1, "clamp(NaN, −1, 2) is NaN");
+    assert(is_bits(f64_clamp(big, lo, hi), bits(hi)) == 1, "clamp(5, −1, 2) = 2");
+    assert(f64_is_nan(f64_clamp(nan, lo, hi)) == 1, "clamp(NaN, −1, 2) is NaN");
 
     test_group("fract is x − trunc(x)");
     var a: f64 = -2.75;
-    assert(is_bits(_pmn_fract(a), 0xBFE8000000000000) == 1, "fract(−2.75) = −0.75 (f64_fract gives 0.25)");
-    assert(is_bits(_pmn_fract(nz), 0x0000000000000000) == 1, "fract(−0) = +0");
-    assert(_pmn_is_nan(_pmn_fract(inf)) == 1, "fract(∞) is NaN");
+    assert(is_bits(f64_fract_trunc(a), 0xBFE8000000000000) == 1, "fract(−2.75) = −0.75 (f64_fract gives 0.25)");
+    assert(is_bits(f64_fract_trunc(nz), 0x0000000000000000) == 1, "fract(−0) = +0");
+    assert(f64_is_nan(f64_fract_trunc(inf)) == 1, "fract(∞) is NaN");
     # 2.0.1: ∞ − ∞ gave the hardware's default NaN, 0xFFF8… on x86 and 0x7FF8… on aarch64; now x86's everywhere.
-    assert(is_bits(_pmn_fract(inf), 0xFFF8000000000000) == 1 && is_bits(_pmn_fract(ninf), 0xFFF8000000000000) == 1,
-        "fract(±∞): x86's default NaN on every target");
+    assert(is_bits(f64_fract_trunc(inf), 0xFFF8000000000000) == 1
+      && is_bits(f64_fract_trunc(ninf), 0xFFF8000000000000) == 1,
+      "fract(±∞): x86's default NaN on every target");
 
     test_group("2.0.1: the double-double expm1 past ln(f64::MAX), and 2^1024 in two scalings");
     var t0: f64 = 0x40862E42FEFA39EF;              # ln(f64::MAX) rounded down: e^t is just finite
@@ -95,38 +101,38 @@ fn main() {
     var r1: f64 = h1 + l1;
     var r2: f64 = h2 + l2;
     assert(is_bits(r0, 0x7FEFFFFFFFFFFF2A) == 1 && is_bits(r1, 0x7FEFFFFFFFFFFB2A) == 1
-        && is_bits(r2, 0x7FEEF85A11E73F2D) == 1, "e^t − 1 just under the overflow: MPFR's values (2^e was 2^1024)");
+      && is_bits(r2, 0x7FEEF85A11E73F2D) == 1, "e^t − 1 just under the overflow: MPFR's values (2^e was 2^1024)");
     assert(is_bits(h3, 0x7FF0000000000000) == 1 && is_bits(h4, 0x7FF0000000000000) == 1 && is_bits(l3, 0) == 1,
-        "e^710 − 1 and e^1000 − 1: +∞ (they were NaN and −1)");
+      "e^710 − 1 and e^1000 − 1: +∞ (they were NaN and −1)");
 
     test_group("the predicates");
-    assert(_pmn_is_nan(nan) == 1 && _pmn_is_nan(inf) == 0, "is_nan");
+    assert(f64_is_nan(nan) == 1 && f64_is_nan(inf) == 0, "is_nan");
     assert(_pmn_is_finite(inf) == 0 && _pmn_is_finite(nan) == 0 && _pmn_is_finite(nz) == 1, "is_finite");
 
     test_group("total_cmp orders −NaN < −∞ < −0 < +0 < +∞ < +NaN");
     var nnan: f64 = -nan;
-    assert_eq(_pmn_total_cmp(nnan, ninf), 0 - 1, "−NaN < −∞");
-    assert_eq(_pmn_total_cmp(nz, pz), 0 - 1, "−0 < +0");
-    assert_eq(_pmn_total_cmp(inf, nan), 0 - 1, "+∞ < +NaN");
-    assert_eq(_pmn_total_cmp(nan, nan), 0, "NaN = NaN (the same bits)");
+    assert_eq(f64_total_cmp(nnan, ninf), 0 - 1, "−NaN < −∞");
+    assert_eq(f64_total_cmp(nz, pz), 0 - 1, "−0 < +0");
+    assert_eq(f64_total_cmp(inf, nan), 0 - 1, "+∞ < +NaN");
+    assert_eq(f64_total_cmp(nan, nan), 0, "NaN = NaN (the same bits)");
 
     test_group("u64 as f64 is unsigned and rounds to nearest, ties to even");
     var top = 0x8000000000000000;                 # 2^63
-    assert(is_bits(_pmn_u64_to_f64(top), 0x43E0000000000000) == 1, "2^63 (f64_from gives −2^63)");
-    assert(is_bits(_pmn_u64_to_f64(0 - 1), 0x43F0000000000000) == 1, "u64::MAX rounds up to 2^64");
+    assert(is_bits(f64_from_u64(top), 0x43E0000000000000) == 1, "2^63 (f64_from gives −2^63)");
+    assert(is_bits(f64_from_u64(0 - 1), 0x43F0000000000000) == 1, "u64::MAX rounds up to 2^64");
     # 2^63 + 2^10 is the tie between 2^63 and 2^63 + 2^11: to even, 2^63. One more, and it rounds up.
-    assert(is_bits(_pmn_u64_to_f64(top + 1024), 0x43E0000000000000) == 1, "2^63 + 2^10: the tie, to even");
-    assert(is_bits(_pmn_u64_to_f64(top + 1025), 0x43E0000000000001) == 1, "2^63 + 2^10 + 1: up (the sticky bit)");
-    assert(is_bits(_pmn_u64_to_f64(top + 3072), 0x43E0000000000002) == 1, "2^63 + 3·2^10: the tie, to even, up");
+    assert(is_bits(f64_from_u64(top + 1024), 0x43E0000000000000) == 1, "2^63 + 2^10: the tie, to even");
+    assert(is_bits(f64_from_u64(top + 1025), 0x43E0000000000001) == 1, "2^63 + 2^10 + 1: up (the sticky bit)");
+    assert(is_bits(f64_from_u64(top + 3072), 0x43E0000000000002) == 1, "2^63 + 3·2^10: the tie, to even, up");
 
     test_group("as usize saturates");
     var m37: f64 = -3.7;
     var huge: f64 = 100000000000000000000000000000.0;
     var t63: f64 = 9223372036854775808.0;
-    assert_eq(_pmn_sat_usize(m37), 0, "−3.7 → 0 (f64_to gives −3)");
-    assert_eq(_pmn_sat_usize(nan), 0, "NaN → 0");
-    assert_eq(_pmn_sat_usize(huge), 0 - 1, "1e29 → u64::MAX");
-    assert_eq(_pmn_sat_usize(t63), top, "2^63 → 2^63");
+    assert_eq(f64_to_u64_sat(m37), 0, "−3.7 → 0 (f64_to gives −3)");
+    assert_eq(f64_to_u64_sat(nan), 0, "NaN → 0");
+    assert_eq(f64_to_u64_sat(huge), 0 - 1, "1e29 → u64::MAX");
+    assert_eq(f64_to_u64_sat(t63), top, "2^63 → 2^63");
 
     test_group("powi is square-and-multiply, low bits first");
     var two: f64 = 2.0;
@@ -142,39 +148,32 @@ fn main() {
     var p25: f64 = (x * x8) * x16;
     assert(is_bits(_pmn_powi(x, 25), bits(p25)) == 1, "x^25 = (x · x^8) · x^16, LLVM's order");
 
-    # kimiya 2.0.2's NaN branches return x + x (pow and atan2: x + y), and so do pramana's log1p and tan: a signaling
-    # NaN comes back quieted, its sign and payload kept, as glibc gives `f64::exp` and the rest. One NaN operand, so
-    # the bits are the same on x86 and aarch64. 2.0.1 returned the signaling NaN itself, and pow(sNaN, ±0) and
-    # pow(+1, sNaN) gave 1, which C99 Annex F and IEEE 754-2019 §9.2.1 give for a quiet NaN only.
-    test_group("2.0.2: a signaling NaN argument gives a quiet NaN");
-    var sn: f64 = 0x7FF4000000000000;
-    var msn: f64 = 0.0;
-    store64(&msn, 0xFFF0000000000001);             # −sNaN, payload 1 (a hex f64 literal with the top bit set warns)
-    var qs = 0x7FFC000000000000;                   # sn quieted
-    var qms = 0xFFF8000000000001;                  # msn quieted
-    assert(is_bits(_pmn_exp(sn), qs) == 1 && is_bits(_pmn_exp(msn), qms) == 1, "exp");
-    assert(is_bits(_pmn_exp_m1(sn), qs) == 1 && is_bits(_pmn_exp_m1(msn), qms) == 1, "exp_m1");
-    assert(is_bits(_pmn_ln(sn), qs) == 1 && is_bits(_pmn_ln(msn), qms) == 1, "ln");
-    assert(is_bits(_pmn_ln_1p(sn), qs) == 1 && is_bits(_pmn_ln_1p(msn), qms) == 1, "ln_1p (pramana's own)");
-    assert(is_bits(_pmn_log2(sn), qs) == 1 && is_bits(_pmn_log2(msn), qms) == 1, "log2 (on kimiya's ln ladder)");
-    assert(is_bits(_pmn_sin(sn), qs) == 1 && is_bits(_pmn_sin(msn), qms) == 1, "sin");
-    assert(is_bits(_pmn_cos(sn), qs) == 1 && is_bits(_pmn_cos(msn), qms) == 1, "cos");
-    assert(is_bits(_pmn_tan(sn), qs) == 1 && is_bits(_pmn_tan(msn), qms) == 1, "tan (pramana's own)");
-    assert(is_bits(_pmn_atan(sn), qs) == 1 && is_bits(_pmn_atan(msn), qms) == 1, "atan (atan2(x, 1))");
-    assert(is_bits(_pmn_powf(sn, two), qs) == 1 && is_bits(_pmn_powf(two, msn), qms) == 1, "powf, either side");
-    assert(is_bits(_pmn_powf(sn, pz), qs) == 1 && is_bits(_pmn_powf(msn, nz), qms) == 1,
-        "powf(sNaN, ±0) is a quiet NaN (2.0.1: 1)");
-    assert(is_bits(_pmn_powf(one, sn), qs) == 1 && is_bits(_pmn_powf(one, msn), qms) == 1,
-        "powf(+1, sNaN) is a quiet NaN (2.0.1: 1)");
-    var qp: f64 = 0x7FF8000000000123;              # a quiet NaN with a payload: its bits are kept as they were
-    assert(is_bits(_pmn_ln_1p(qp), 0x7FF8000000000123) == 1 && is_bits(_pmn_tan(qp), 0x7FF8000000000123) == 1,
-        "ln_1p and tan keep a quiet NaN's bits");
-    assert(is_bits(_pmn_powf(qp, pz), 0x3FF0000000000000) == 1 && is_bits(_pmn_powf(one, qp), 0x3FF0000000000000) == 1,
-        "powf(qNaN, +0) = powf(+1, qNaN) = 1, as before");
+    test_group("where each function is exact, a zero keeping its sign");
+    var m0 = 0x8000000000000000;                   # −0
+    var one1 = 0x3FF0000000000000;
+    assert(surface(0, pz) == one1 && surface(0, nz) == one1, "exp(±0) = 1");
+    assert(surface(1, pz) == 0 && surface(1, nz) == m0, "exp_m1(±0) = ±0");
+    assert(surface(2, 1.0) == 0 && surface(2, pz) == 0xFFF0000000000000, "ln 1 = +0, ln 0 = −∞");
+    assert(surface(3, pz) == 0 && surface(3, nz) == m0, "ln_1p(±0) = ±0");
+    var tiniest: f64 = 0.0;
+    store64(&tiniest, 1);                          # 2^-1074
+    var eight: f64 = 8.0;
+    assert(is_bits(_pmn_log2(eight), 0x4008000000000000) == 1
+      && is_bits(_pmn_log2(tiniest), 0xC090C80000000000) == 1, "log2 8 = 3, log2 2^-1074 = −1074");
+    assert(surface(5, pz) == 0 && surface(5, nz) == m0, "sin(±0) = ±0");
+    assert(surface(6, pz) == one1 && surface(6, nz) == one1, "cos(±0) = 1");
+    assert(surface(7, pz) == 0 && surface(7, nz) == m0, "tan(±0) = ±0");
+    assert(surface(8, nz) == m0 && surface(8, inf) == 0x3FF921FB54442D18, "atan(−0) = −0, atan ∞ = π/2");
+    assert(surface(9, -27.0) == 0xC008000000000000 && surface(9, nz) == m0, "cbrt(−27) = −3, cbrt(−0) = −0");
+    assert(surface(11, -1074.0) == 1 && surface(10, -3.0) == 0x4022000000000000, "2^−1074, (−3)² = 9");
+    var fmax: f64 = 0x7FEFFFFFFFFFFFFF;
+    assert(is_bits(_pmn_powf(-1.0, fmax), one1) == 1 && is_bits(_pmn_powf(-1.0, inf), one1) == 1,
+      "(−1)^f64::MAX = (−1)^∞ = 1");
 
-    # Every entry of pramana's own log1p, tan and log2 (the `_fast` and `_acc` paths too, which the copiers call by
-    # name), bit for bit on five signaling NaNs (the least and greatest payloads, both signs) and four quiet ones.
-    test_group("2.0.2: pramana's own log1p, tan and log2 entries quiet a signaling NaN");
+    # A signaling NaN comes back quieted, its sign and payload kept, as glibc gives `f64::exp` and the rest. 2.0.1
+    # returned the signaling NaN itself, and pow(sNaN, ±0) and pow(+1, sNaN) gave 1, which C99 Annex F and IEEE 754-2019
+    # §9.2.1 give for a quiet NaN only. Five signaling NaNs (the least and greatest payloads, both signs), four quiet.
+    test_group("a NaN argument gives that NaN, quiet");
     var nans[72];
     store64(&nans, 0x7FF0000000000001);            # sNaN, the least payload
     store64(&nans + 8, 0x7FF4000000000000);
@@ -185,15 +184,34 @@ fn main() {
     store64(&nans + 48, 0xFFF8000000000000);
     store64(&nans + 56, 0x7FF8000000000123);
     store64(&nans + 64, 0xFFFFFFFFFFFFFFFF);
-    assert_eq(own_entry_misses(0, &nans), 0, "_pmn_cr_log1p: each NaN quieted, its sign and payload kept");
-    assert_eq(own_entry_misses(1, &nans), 0, "_pmn_cr_log1p_fast: the same, flagged 1");
-    assert_eq(own_entry_misses(2, &nans), 0, "_pmn_cr_log1p_acc: the same");
-    assert_eq(own_entry_misses(3, &nans), 0, "_pmn_cr_tan: the same");
-    assert_eq(own_entry_misses(4, &nans), 0, "_pmn_cr_tan_fast: the same, flagged 1");
-    assert_eq(own_entry_misses(5, &nans), 0, "_pmn_cr_tan_acc: the same");
-    assert_eq(own_entry_misses(6, &nans), 0, "_pmn_cr_log2 (kimiya's ln ladder): the same");
-    assert_eq(own_entry_misses(7, &nans), 0, "_pmn_cr_log2_fast: the same, flagged 1");
-    assert_eq(own_entry_misses(8, &nans), 0, "_pmn_cr_log2_acc: the same");
+    assert_eq(surface_misses(0, &nans), 0, "exp");
+    assert_eq(surface_misses(1, &nans), 0, "exp_m1");
+    assert_eq(surface_misses(2, &nans), 0, "ln");
+    assert_eq(surface_misses(3, &nans), 0, "ln_1p");
+    assert_eq(surface_misses(4, &nans), 0, "log2");
+    assert_eq(surface_misses(5, &nans), 0, "sin");
+    assert_eq(surface_misses(6, &nans), 0, "cos");
+    assert_eq(surface_misses(7, &nans), 0, "tan");
+    assert_eq(surface_misses(8, &nans), 0, "atan");
+    assert_eq(surface_misses(9, &nans), 0, "cbrt");
+    assert_eq(surface_misses(10, &nans), 0, "powf's base");
+    assert_eq(surface_misses(11, &nans), 0, "powf's exponent");
+    var sn: f64 = 0x7FF4000000000000;
+    var msn: f64 = 0.0;
+    store64(&msn, 0xFFF0000000000001);             # −sNaN, payload 1 (a hex f64 literal with the top bit set warns)
+    var qs = 0x7FFC000000000000;                   # sn quieted
+    var qms = 0xFFF8000000000001;                  # msn quieted
+    assert(is_bits(_pmn_powf(sn, pz), qs) == 1 && is_bits(_pmn_powf(msn, nz), qms) == 1,
+      "powf(sNaN, ±0) is a quiet NaN (2.0.1: 1)");
+    assert(is_bits(_pmn_powf(one, sn), qs) == 1 && is_bits(_pmn_powf(one, msn), qms) == 1,
+      "powf(+1, sNaN) is a quiet NaN (2.0.1: 1)");
+    var qp: f64 = 0x7FF8000000000123;              # a quiet NaN with a payload
+    assert(is_bits(_pmn_powf(qp, pz), 0x3FF0000000000000) == 1 && is_bits(_pmn_powf(one, qp), 0x3FF0000000000000) == 1,
+      "powf(qNaN, +0) = powf(+1, qNaN) = 1");
+    # 2.0.2 gave x + y, which on aarch64 is a signaling y before a quiet x.
+    assert(is_bits(_pmn_powf(qp, sn), 0x7FF8000000000123) == 1 && is_bits(_pmn_powf(qp, msn), 0x7FF8000000000123) == 1
+      && is_bits(_pmn_powf(sn, qp), qs) == 1 && is_bits(_pmn_powf(msn, sn), qms) == 1,
+      "powf of two NaNs is the base's, quiet, on every target");
 
     return assert_summary();
 }

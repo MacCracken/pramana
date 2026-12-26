@@ -1,14 +1,15 @@
 # p9_erf_impl.cyr — probe P9's FMA-free port of CORE-MATH's binary64 erf and erfc (port plan §5 step 9e, §3.4; D3).
 #
 # CORE-MATH's src/binary64/erf/erf.c and erfc/erfc.c (Paul Zimmermann, MIT licence; the notice is in p9_erf_data.cyr,
-# with every table), transcribed function for function. Cyrius has no scalar FMA, so every __builtin_fma(a, b, c) is
-# `p9e_fma`: a·b = p + e exactly by Dekker's product (Veltkamp's split), then RN(p + e + c) exactly by Boldo and
-# Melquiond's round-to-odd sum (kimiya's _km_rn3). That is an exact fma for every operand these functions reach except
-# one: erf's tiny path ends with fma(l, 2^-106, y), whose product can be subnormal, so `p9e_fma_tiny` rounds that sum
-# once on the subnormal grid instead. The FMA-free C build with the same two functions (build/p9/stage1) gives
-# CORE-MATH's own bits on all 369,190 of its worst cases (both signs) and 40 million more arguments; this file must
-# give that build's bits. a_mul's fma(a, b, −a·b) is the same Dekker product, and both TwoSum forms compute the exact
-# error, so those helpers are kimiya's. Floating-point flags (fenv) and errno are not ported: Cyrius has neither.
+# with every table), transcribed function for function. Cyrius had no scalar FMA before 6.7.23, so every
+# __builtin_fma(a, b, c) is `p9e_fma`: a·b = p + e exactly by Dekker's product (Veltkamp's split), then RN(p + e + c)
+# exactly by Boldo and Melquiond's round-to-odd sum (kimiya's _km_rn3). That is an exact fma for every operand these
+# functions reach except one: erf's tiny path ends with fma(l, 2^-106, y), whose product can be subnormal, so
+# `p9e_fma_tiny` rounds that sum once on the subnormal grid instead. The FMA-free C build with the same two functions
+# (build/p9/stage1) gives CORE-MATH's own bits on all 369,190 of its worst cases (both signs) and 40 million more
+# arguments; this file must give that build's bits. a_mul's fma(a, b, −a·b) is the same Dekker product, and both TwoSum
+# forms compute the exact error, so those helpers are kimiya's. Floating-point flags (fenv) and errno are not ported:
+# Cyrius has neither.
 
 include "/home/macro/Repos/kimiya/src/mathx_data.cyr"
 include "/home/macro/Repos/kimiya/src/mathx.cyr"

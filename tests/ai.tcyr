@@ -1,9 +1,9 @@
 # ai.tcyr — src/ai.cyr (M7 part b), the `[lib.ai]` profile's logic.
 #
 # tests/parity.tcyr replays 1.3.0's text and values (tests/golden/ai.tsv, json.tsv, debug.tsv). These carry 1.3.0's
-# own tests over (ai.rs) and drive `query` over a recorded reply. tests/ai_sandhi.tcyr drives sandhi's transport: a
-# build with sandhi (127 KB of static data) and the whole library (88 KB) passes the compiler's 128 KiB static-data
-# advisory, so each test carries one.
+# own tests over (ai.rs) and drive `query` over a recorded reply. tests/ai_sandhi.tcyr drives sandhi's transport:
+# sandhi and the whole library in one test are past the compiler's 128 KiB static-data advisory, so each test carries
+# one.
 
 include "tests/lib.cyr"
 
@@ -43,6 +43,41 @@ fn canned_owned(ctx, url, nurl, body, nbody, resp): i64 {
     return PMN_ERR_NONE;
 }
 
+# The bytes of the pool's largest slot.
+fn largest_slot(): i64 {
+    var most = 0;
+    for (var i = 0; i < _PMN_POOL_SLOTS; i = i + 1) {
+        if (_pmn_pool_cap[i] > most) { most = _pmn_pool_cap[i]; }
+    }
+    return most;
+}
+
+var g_slot: i64[_PMN_POOL_SLOTS];
+var g_head: i64[_PMN_POOL_SLOTS];
+
+# Fills the pool's free slots with 0x5A from byte `used` on and keeps the word before each (fill = 1), or counts what
+# there no longer holds. A slot that has grown since is another block, and is not counted.
+fn past(used, fill): i64 {
+    var other = 0;
+    for (var i = 0; i < _PMN_POOL_SLOTS; i = i + 1) {
+        var p = _pmn_pool_ptr[i];
+        if (fill == 1) {
+            g_slot[i] = 0;
+            if (p != 0 && _pmn_pool_busy[i] == 0) {
+                g_slot[i] = p;
+                g_head[i] = load64(p - 8);
+                for (var a = used; a < _pmn_pool_cap[i]; a = a + 1) { store8(p + a, 0x5A); }
+            }
+        } elif (p != 0 && p == g_slot[i]) {
+            if (load64(p - 8) != g_head[i]) { other = other + 1; }
+            for (var b = used; b < _pmn_pool_cap[i]; b = b + 1) {
+                if (load8(p + b) != 0x5A) { other = other + 1; }
+            }
+        }
+    }
+    return other;
+}
+
 # Runs the tool name on the JSON arguments args over the nc columns cols, into out.
 fn tool(out, name, args, cols, nc): i64 {
     return _pmn_ai_execute_tool(out, name, strlen(name), args, strlen(args), cols, nc);
@@ -67,6 +102,61 @@ fn main() {
     store64(&cols + 16, xs);
     store64(&cols + 24, 40);
     var r: PmnQueryResult;
+
+    test_group("a claim is as large as what is written to it: 20,000 columns summed up, 20,000 values read");
+    # These run first, on an empty pool: a slot grows to twice its size or to the claim, whichever is more, so the
+    # largest slot tells the claim. The summary's is an index and a word of the sort's scratch for each column.
+    var many = 20000;
+    var mc = alloc(many * 32);
+    for (var mi = 0; mi < many; mi = mi + 1) {
+        store64(mc + mi * 32, "a");
+        store64(mc + mi * 32 + 8, 1);
+        store64(mc + mi * 32 + 16, 0);
+        store64(mc + mi * 32 + 24, 0);
+    }
+    var su2 = str_builder_new();
+    assert(2 * largest_slot() < 16 * many, "no slot of the pool would grow to this claim by itself");
+    assert_eq(_pmn_ai_summary(su2, mc, many), PMN_ERR_NONE, "a summary of 20,000 columns");
+    assert(largest_slot() >= 16 * many, "its claim had room for them");
+    # Reading a QueryResult claims a record and a record's scratch, 24 bytes each, for every value.
+    var md = str_builder_new();
+    str_builder_add_cstr(md, "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{");
+    for (var mj = 0; mj < many; mj = mj + 1) {
+        if (mj > 0) { str_builder_putc(md, 44); }
+        str_builder_putc(md, 34);
+        str_builder_add_int(md, many - mj);
+        str_builder_add_cstr(md, "\":1");
+    }
+    str_builder_add_cstr(md, "}}");
+    var rm: PmnQueryResult;
+    assert(2 * largest_slot() < 48 * many, "nor to this one");
+    assert_eq(PmnQueryResult_from_json(&rm, load64(md), load64(md + 8)), PMN_ERR_NONE, "a document of 20,000 values");
+    assert_eq(rm.nvalues, many, "all read");
+    assert(largest_slot() >= 48 * many, "its claim had room for them");
+    PmnQueryResult_drop(&rm);
+    # And no more is written to it, nor before it. Each takes 8 bytes besides, which nothing needs but a claim for none.
+    var spill = 0;
+    for (var mn = 1; mn <= 40; mn = mn + 1) {
+        store64(su2 + 8, 0);
+        past(16 * mn, 1);
+        if (_pmn_ai_summary(su2, mc, mn) != PMN_ERR_NONE) { spill = spill + 1; }
+        spill = spill + past(16 * mn, 0);
+    }
+    assert_eq(spill, 0, "a summary of 1 to 40 columns writes 16 bytes a column to its claim");
+    var vdoc[_PMN_JSON_DOC_SIZE];
+    for (var mv = 1; mv <= 40; mv = mv + 1) {
+        store64(md + 8, 0);
+        str_builder_add_cstr(md, "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{");
+        for (var mw = 0; mw < mv; mw = mw + 1) { str_builder_add_cstr(md, "\"k\":1,"); }
+        str_builder_add_cstr(md, "\"k\":2}}");
+        if (_pmn_json_open(&vdoc, load64(md), load64(md + 8)) != PMN_ERR_NONE) { spill = spill + 1; }
+        past(48 * (mv + 1), 1);
+        if (_pmn_qr_from_root(_pmn_json_root(&vdoc), &rm) != PMN_ERR_NONE) { spill = spill + 1; }
+        spill = spill + past(48 * (mv + 1), 0);
+        _pmn_json_close(&vdoc);
+        PmnQueryResult_drop(&rm);
+    }
+    assert_eq(spill, 0, "and a reading of one key, 2 to 41 times over, 48 bytes a value");
 
     test_group("1.3.0's tests (bounded forecast arguments, the defaults, unknown tools and columns, serde)");
     assert_eq(tool(&r, "forecast", "{\"column\":\"series\",\"steps\":1000000000000}", &cols, 1),
@@ -160,13 +250,50 @@ fn main() {
     store64(krecs + 1000 * 24, kbytes + 3 * 5);   # record 1000 now carries record 3's key: two equal keys
     assert_eq(PmnQueryResult_new(&rs, "ok", 2, "describe", 8, krecs, nk), PMN_ERR_INVALID_PARAMETER,
         "two equal keys among 2,000: refused");
-    # ADR 007 row 19 (2.0.1): serde keeps a duplicate key's last value in a HashMap or a Value; bayan refuses the
-    # document, read or not.
-    var ddoc = "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{\"k\":1,\"k\":2}}";
-    assert_eq(PmnQueryResult_from_json(&rs, ddoc, strlen(ddoc)), PMN_ERR_DESERIALIZE,
-        "a duplicate key in the values: refused (ADR 007 row 19)");
-    assert_eq(tool(&rs, "describe", "{\"column\":\"series\",\"column\":\"series\"}", &cols, 1), PMN_ERR_DESERIALIZE,
-        "and in a tool's arguments");
+    # serde keeps a repeated key's last value in a HashMap, and a Value's map does too.
+    var ddoc = "{\"answer\":\"a\",\"operation\":\"op\",\"values\":{\"k\":1,\"b\":7,\"k\":2,\"a\":5,\"k\":3,\"b\":8}}";
+    assert_eq(PmnQueryResult_from_json(&rs, ddoc, strlen(ddoc)), PMN_ERR_NONE, "repeated keys in the values: read");
+    assert_eq(rs.nvalues, 3, "a value for each key");
+    var dk: f64 = rs.value("k", 1);
+    var db: f64 = rs.value("b", 1);
+    var da: f64 = rs.value("a", 1);
+    assert(dk == 3.0 && db == 8.0 && da == 5.0, "its last");
+    assert(bytes_is(rs.answer, rs.nanswer, "a") == 1 && bytes_is(rs.operation, rs.noperation, "op") == 1,
+        "beside the answer and the operation");
+    PmnQueryResult_drop(&rs);
+    var bdoc = "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{\"k\":1,\"k\":2}}";
+    assert_eq(PmnQueryResult_from_json(&rs, bdoc, strlen(bdoc)), PMN_ERR_NONE, "one key twice: read");
+    dk = rs.value("k", 1);
+    assert(rs.nvalues == 1 && dk == 2.0, "one value, its last");
+    PmnQueryResult_drop(&rs);
+    var ndoc = "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{\"k\":1,\"b\":7}}";
+    var read_all = 1;
+    var rf0 = 0;
+    for (var ri = 0; ri <= 1000; ri = ri + 1) {
+        if (PmnQueryResult_from_json(&rs, ndoc, strlen(ndoc)) != PMN_ERR_NONE) { read_all = 0; }
+        PmnQueryResult_drop(&rs);
+        if (PmnQueryResult_from_json(&rs, ddoc, strlen(ddoc)) != PMN_ERR_NONE) { read_all = 0; }
+        PmnQueryResult_drop(&rs);
+        if (ri == 0) { rf0 = _fl_arena_pos; }                # the later rounds reuse what the first one freed
+    }
+    assert(read_all == 1, "1,000 reads and drops of a document of two keys, and of one that repeats some");
+    assert_eq(_fl_arena_pos - rf0, 0, "each result's one block freed");
+    var cdoc = "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{\"\\udc00\":1}}";
+    assert_eq(PmnQueryResult_from_json(&rs, cdoc, strlen(cdoc)), PMN_ERR_DESERIALIZE, "a key that is not text");
+    var edoc = "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{\"k\":\"x\",\"k\":2}}";
+    assert_eq(PmnQueryResult_from_json(&rs, edoc, strlen(edoc)), PMN_ERR_DESERIALIZE,
+        "a value that is no f64 refuses, replaced or not");
+    var fdoc = "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{\"b\":1,\"\\udc00\":2}}";
+    assert_eq(PmnQueryResult_from_json(&rs, fdoc, strlen(fdoc)), PMN_ERR_DESERIALIZE, "a second key that is not text");
+    var gdoc = "{\"answer\":\"a\",\"operation\":\"o\",\"values\":{\"b\":1,\"k\":\"x\"}}";
+    assert_eq(PmnQueryResult_from_json(&rs, gdoc, strlen(gdoc)), PMN_ERR_DESERIALIZE, "a second value that is no f64");
+    assert_eq(tool(&rs, "describe", "{\"column\":\"nope\",\"column\":\"series\"}", &cols, 1), PMN_ERR_NONE,
+        "a repeated argument: its last");
+    PmnQueryResult_drop(&rs);
+    assert_eq(tool(&rs, "describe", "{\"column\":\"series\",\"column\":\"nope\"}", &cols, 1),
+        PMN_ERR_INVALID_PARAMETER, "whichever that is");
+    assert_eq(tool(&rs, "describe", "{\"column\":\"series\",\"zz\":[\"\\udc00\"]}", &cols, 1), PMN_ERR_DESERIALIZE,
+        "a string that is not text in an argument no tool reads: refused, as a Value holds every member");
     var pre[72];
     store64(&pre, "ab");
     store64(&pre + 8, 2);
@@ -183,6 +310,79 @@ fn main() {
     var p2: f64 = load64(rs.values + 64);
     assert(p0 == 1.0 && p1 == 2.0 && p2 == 3.0, "a, ab, b: a prefix sorts first");
     PmnQueryResult_drop(&rs);
+    # The fifteen names of up to three letters, a or b: number k is the k-th bytewise, the empty one the first. They lie
+    # one behind the other, so a comparison that reads past a name's end reads the next one's letters.
+    var letters = "aaaaaaaabababaabbbbabaababbbbbabbb";
+    var lens = "012332331233233";
+    var npos: i64[15];
+    var nlen: i64[15];
+    var nat = 0;
+    for (var ni = 0; ni < 15; ni = ni + 1) {
+        npos[ni] = letters + nat;
+        nlen[ni] = load8(lens + ni) - 48;
+        nat = nat + nlen[ni];
+    }
+    var off = 0;
+    for (var na = 0; na < 15; na = na + 1) {
+        for (var nb = 0; nb < 15; nb = nb + 1) {
+            var sign = 0;
+            if (na < nb) { sign = 0 - 1; }
+            if (na > nb) { sign = 1; }
+            if (_pmn_ai_key_cmp(npos[na], nlen[na], npos[nb], nlen[nb]) != sign) { off = off + 1; }
+        }
+    }
+    assert_eq(off, 0, "any two of fifteen names: before, equal or after");
+    var tri: i64[3];
+    var trec[72];
+    var tcol[96];
+    var line = str_builder_new();
+    var said = str_builder_new();
+    var same = 0;
+    for (var tk = 0; tk < 3375; tk = tk + 1) {
+        tri[0] = tk / 225;
+        tri[1] = tk / 15 % 15;
+        tri[2] = tk % 15;
+        for (var tj = 0; tj < 3; tj = tj + 1) {
+            store64(&trec + tj * 24, npos[tri[tj]]);
+            store64(&trec + tj * 24 + 8, nlen[tri[tj]]);
+            store64(&trec + tj * 24 + 16, f64_from(tri[tj]));
+            store64(&tcol + tj * 32, npos[tri[tj]]);
+            store64(&tcol + tj * 32 + 8, nlen[tri[tj]]);
+            store64(&tcol + tj * 32 + 16, 0);
+            store64(&tcol + tj * 32 + 24, 0);
+        }
+        var te = PmnQueryResult_new(&rs, "", 0, "", 0, &trec, 3);
+        if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2]) {
+            same = same + 1;
+            if (te != PMN_ERR_INVALID_PARAMETER) { off = off + 1; }
+        } else {
+            if (te != PMN_ERR_NONE) { off = off + 1; }
+            store64(line + 8, 0);
+            store64(said + 8, 0);
+            var nth = 0;
+            for (var tn = 0; tn < 15; tn = tn + 1) {
+                if (tn == tri[0] || tn == tri[1] || tn == tri[2]) {
+                    var rk = load64(rs.values + nth * 24);
+                    var rn = load64(rs.values + nth * 24 + 8);
+                    var rv: f64 = load64(rs.values + nth * 24 + 16);
+                    if (rn != nlen[tn] || memeq(rk, npos[tn], rn) != 1 || rv != f64_from(tn)) { off = off + 1; }
+                    if (nth > 0) { str_builder_putc(line, 10); }
+                    str_builder_add_cstr(line, "- `");
+                    for (var tc = 0; tc < nlen[tn]; tc = tc + 1) { str_builder_putc(line, load8(npos[tn] + tc)); }
+                    str_builder_add_cstr(line, "`: empty");
+                    nth = nth + 1;
+                }
+            }
+            if (_pmn_ai_summary(said, &tcol, 3) != PMN_ERR_NONE || load64(said + 8) != load64(line + 8)) {
+                off = off + 1;
+            } elif (memeq(load64(said), load64(line), load64(line + 8)) != 1) {
+                off = off + 1;
+            }
+            PmnQueryResult_drop(&rs);
+        }
+    }
+    assert_eq(off, 0, "any three of fifteen names: a result's values and a summary's lines in bytewise order");
+    assert_eq(same, 3 * 225 - 2 * 15, "and with two of them equal a result refuses");
     assert_eq(_pmn_scratch_claimed(), 0, "no pool slot left claimed");
 
     test_group("Rust's float text ({:.4} ties to even, {:.1}, {} positional)");
@@ -209,6 +409,53 @@ fn main() {
     var t7 = str_builder_new();
     assert_eq(_pmn_ai_w_display(t7, nz), PMN_ERR_NONE, "{} of −0");
     assert(text_is(t7, "-0") == 1, "-0");
+    var t8 = str_builder_new();
+    assert_eq(_pmn_ai_w_fixed(t8, 2.5, 0), PMN_ERR_NONE, "{:.0} of 2.5");
+    assert(text_is(t8, "2") == 1, "2: the tie to even, and no point");
+    var t9 = str_builder_new();
+    assert_eq(_pmn_ai_w_fixed(t9, 0.1, 17), PMN_ERR_NONE, "{:.17} of 0.1, the most decimals");
+    assert(text_is(t9, "0.10000000000000001") == 1, "0.10000000000000001");
+    assert_eq(_pmn_ai_w_fixed(t9, 0.1, 18), PMN_ERR_INVALID_PARAMETER, "18 are refused");
+    assert_eq(_pmn_ai_w_fixed(t9, 0.1, 0 - 1), PMN_ERR_INVALID_PARAMETER, "so are fewer than none");
+    assert_eq(_pmn_ai_w_fixed(0, 0.1, 4), PMN_ERR_INVALID_PARAMETER, "and no builder");
+    assert_eq(_pmn_ai_w_display(0, 0.1), PMN_ERR_INVALID_PARAMETER, "for {} too");
+    # A builder whose text says it is as long as text can be has no room for one more byte.
+    store64(t9 + 8, 0x7FFFFFFFFFFFFF00);
+    var fx = _pmn_ai_w_fixed(t9, 0.1, 4);
+    var fd = _pmn_ai_w_display(t9, 0.1);
+    store64(t9 + 8, 0);
+    assert(fx == PMN_ERR_OUT_OF_MEMORY && fd == PMN_ERR_OUT_OF_MEMORY, "one that can't grow says so");
+
+    test_group("the data summary: a line per column in name order, a prefix first");
+    var xc[96];
+    store64(&xc, "b");
+    store64(&xc + 8, 1);
+    store64(&xc + 16, xs);
+    store64(&xc + 24, 0);
+    store64(&xc + 32, "ab");
+    store64(&xc + 40, 2);
+    store64(&xc + 48, xs);
+    store64(&xc + 56, 0);
+    store64(&xc + 64, "a");
+    store64(&xc + 72, 1);
+    store64(&xc + 80, xs);
+    store64(&xc + 88, 0);
+    var su = str_builder_new();
+    assert_eq(_pmn_ai_summary(su, &xc, 3), PMN_ERR_NONE, "of b, ab and a");
+    assert(text_is(su, "- `a`: empty\n- `ab`: empty\n- `b`: empty") == 1, "a, ab, b");
+    assert_eq(_pmn_ai_col_cmp(&xc, 2, 1), 0 - 1, "a before ab");
+    assert_eq(_pmn_ai_col_cmp(&xc, 1, 2), 1, "ab after a");
+    assert_eq(_pmn_ai_col_cmp(&xc, 1, 0), 0 - 1, "ab before b");
+    # The bytes behind a name are not its own; read, they would change each answer.
+    assert_eq(_pmn_ai_key_cmp("ab", 1, "aa", 2), 0 - 1, "a prefix sorts first, whatever is behind it");
+    assert_eq(_pmn_ai_key_cmp("aa", 2, "ab", 1), 1, "and the longer one last");
+    assert_eq(_pmn_ai_key_cmp("ab", 1, "ac", 1), 0, "two that end there are equal");
+    var hdr[_PMN_AI_SB_SIZE];
+    memset(&hdr, 0xFF, _PMN_AI_SB_SIZE);
+    var hc, hslot = _pmn_ai_sb_open(&hdr, 64);
+    assert(load64(&hdr) == hc && load64(&hdr + 16) == 64 && load64(&hdr + 88) == 0,
+        "a builder over a pool claim owns no buffer");
+    _pmn_scratch_give(hc, hslot);
 
     test_group("query over a recorded reply: 1.3.0's direct answer");
     var reply = "{\"choices\":[{\"message\":{\"content\":\"The mean is 1.1.\"}}]}";
@@ -233,6 +480,10 @@ fn main() {
     store64(&ctx + 8, bad);
     store64(&ctx + 16, strlen(bad));
     assert_eq(q.query(&cols, 1, "q", 1, &r), PMN_ERR_COMPUTATION_ERROR, "a reply hoosh can't read");
+    var badk = "{\"\\udc00\":1,\"choices\":[{\"message\":{\"content\":\"x\"}}]}";
+    store64(&ctx + 8, badk);
+    store64(&ctx + 16, strlen(badk));
+    assert_eq(q.query(&cols, 1, "q", 1, &r), PMN_ERR_COMPUTATION_ERROR, "nor one with a member whose name is not text");
     assert_eq(q.query(&cols, 0, "q", 1, &r), PMN_ERR_INVALID_SAMPLE, "no columns");
     var dup[64];
     store64(&dup, "a");

@@ -9,8 +9,6 @@
 # refuses reads as PMN_ERR_DESERIALIZE, the code every serde_json error maps to (D6). Debug is the derive's form,
 # `Normal { mean: 0.0, std_dev: 1.0 }` (D12).
 
-include "src/dist.cyr"   # the trait, for `cyrius lint`'s compile of this file alone (see src/dist.cyr)
-
 # ── Normal (part a1) ────────────────────────────────────────────────────────────────────────────────
 
 # Rust's `Normal`: the normal (Gaussian) distribution with mean `mean` and standard deviation `std_dev`.
@@ -339,8 +337,8 @@ impl PmnDistribution for PmnExponential {
     #must_use
     fn sample<R: PmnRng>(self, rng: *R): f64 {
         var d: f64 = rng.next_f64();
-        var mp: f64 = _PMN_F64_MIN_POSITIVE;
-        var u: f64 = _pmn_max(d, mp);
+        var mp: f64 = F64_MIN_POSITIVE;
+        var u: f64 = f64_max(d, mp);
         var c: f64 = 1.0 - u;
         var lc: f64 = _pmn_ln(c);
         var nlc: f64 = -lc;
@@ -450,14 +448,14 @@ impl PmnDistribution for PmnCauchy {
     # Rust's `mean`: undefined, NaN.
     #must_use
     fn mean(self): f64 {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
 
     # Rust's `variance`: undefined, NaN.
     #must_use
     fn variance(self): f64 {
-        var nan: f64 = _PMN_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
 
@@ -576,7 +574,7 @@ impl PmnDistribution for PmnWeibull {
         if (x == 0.0) {
             if (k == 1.0) { return 1.0 / l; }
             if (k > 1.0) { return 0.0; }
-            var inf: f64 = _PMN_F64_INFINITY;
+            var inf: f64 = F64_INFINITY;
             return inf;
         }
         var z: f64 = x / l;
@@ -630,8 +628,8 @@ impl PmnDistribution for PmnWeibull {
     #must_use
     fn sample<R: PmnRng>(self, rng: *R): f64 {
         var d: f64 = rng.next_f64();
-        var mp: f64 = _PMN_F64_MIN_POSITIVE;
-        var u: f64 = _pmn_max(d, mp);
+        var mp: f64 = F64_MIN_POSITIVE;
+        var u: f64 = f64_max(d, mp);
         var c: f64 = 1.0 - u;
         var lc: f64 = _pmn_ln(c);
         var nlc: f64 = -lc;

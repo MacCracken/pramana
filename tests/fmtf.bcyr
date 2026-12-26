@@ -1,4 +1,4 @@
-# fmtf.bcyr — serde_json's f64 text (M1 part d1; src/fmtf.cyr).
+# fmtf.bcyr — serde_json's f64 text (M1 part d1), as src/json.cyr's `_pmn_json_w_f64` writes it.
 #
 # ns per value written into a reused builder, 4,096 seeded values per row, cycled 250 times (1,024,000 writes). The
 # Rust twin is `m1_primitives.rs` (its `fmt` rows: serde_json::to_writer into a reused buffer). The record is
@@ -40,8 +40,7 @@ fn row(name: cstring): i64 {
         while (i < 4096) {
             var x: f64 = load64(g_xs + i * 8);
             store64(sb + 8, 0);
-            _pmn_fmt_f64_json(sb, x);
-            total = total + load64(sb + 8);
+            if (_pmn_json_w_f64(sb, x) == PMN_ERR_NONE) { total = total + load64(sb + 8); }
             i = i + 1;
         }
         k = k + 1;

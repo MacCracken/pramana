@@ -35,7 +35,7 @@ fn _pmn_so_pack(parts, k, dsts): i64 {
         store64(dsts + j * 8, at);
         if (n2 > 0 && src != 0) {
             if (w2 == 8) {
-                _pmn_copy_words(at, src, n2);
+                memcpy(at, src, n2 * 8);
             } else {
                 memcpy(at, src, n2 * w2);
             }
@@ -667,7 +667,7 @@ fn PmnHistogramData_from_data(out: *PmnHistogramData, data, n, n_bins): i64 {
                 mn = x;
                 have = 1;
             } else {
-                mn = _pmn_min(mn, x);
+                mn = f64_min(mn, x);
             }
         }
     }
@@ -676,19 +676,19 @@ fn PmnHistogramData_from_data(out: *PmnHistogramData, data, n, n_bins): i64 {
     var mx: f64 = mn;
     for (var j = 0; j < n; j = j + 1) {
         var y: f64 = load64(data + j * 8);
-        if (_pmn_is_finite(y) == 1) { mx = _pmn_max(mx, y); }
+        if (_pmn_is_finite(y) == 1) { mx = f64_max(mx, y); }
     }
     var amn: f64 = f64_abs(mn);
     var amx: f64 = f64_abs(mx);
-    var m1: f64 = _pmn_max(amn, amx);
-    var mag: f64 = _pmn_max(m1, 1.0);
+    var m1: f64 = f64_max(amn, amx);
+    var mag: f64 = f64_max(m1, 1.0);
     var nb: f64 = f64_from(n_bins);
-    var eps: f64 = _PMN_F64_EPSILON;
+    var eps: f64 = F64_EPSILON;
     var t1: f64 = mag * eps;
     var t2: f64 = t1 * 2.0;
     var floor: f64 = t2 * nb;
     var d: f64 = mx - mn;
-    var range: f64 = _pmn_max(d, floor);
+    var range: f64 = f64_max(d, floor);
     var w: f64 = range / nb;
     var parts[48];
     _pmn_so_part(&parts, 0, 0, n_bins + 1, 8);
@@ -711,7 +711,7 @@ fn PmnHistogramData_from_data(out: *PmnHistogramData, data, n, n_bins): i64 {
         if (_pmn_is_finite(v) == 1) {
             var o: f64 = v - mn;
             var r: f64 = o / w;
-            var idx = _pmn_sat_usize(r);
+            var idx = f64_to_u64_sat(r);
             if (idx < 0 || idx > n_bins - 1) { idx = n_bins - 1; }
             store64(ct + idx * 8, load64(ct + idx * 8) + 1);
             total = total + 1;

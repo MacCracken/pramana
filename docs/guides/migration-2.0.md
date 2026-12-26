@@ -73,14 +73,15 @@ validating constructor, as Rust's `try_from` did.
 **9. HashMaps.** 2.0 has no HashMap, so lists stand in sorted by key, bytewise, where 1.3.0's iteration order was
 random. `StatQuery::query`'s columns are 32-byte records (name pointer, name length, values pointer, count), and the
 system prompt summarizes them in name order. A `QueryResult`'s values are kept, written and printed in key order,
-and a key given twice is refused. `query` is synchronous.
+and `PmnQueryResult_new` refuses a key given twice; a JSON document that repeats one keeps its last value, as 1.3.0
+read it (refused before 2.0.3). `query` is synchronous.
 
 **10. Features.** There are no cargo features. The core bundle `dist/pramana.cyr` carries everything but the AI
 client, and dead-code elimination drops what you don't call. `soorat-compat` is in the core. `ai` is the `[lib.ai]`
 profile, `dist/pramana-ai.cyr`, whose consumer includes `lib/sandhi.cyr` itself. `logging` was a no-op and is gone.
 
 **11. The same bits on every target.** 1.3.0's results depended on the host's glibc. 2.0's are identical on x86_64 ELF,
-PE and aarch64.
+PE and aarch64, but for the sign of a NaN that the arithmetic makes (∞ − ∞, 0/0), which is the hardware's.
 
 **12. Correctly rounded primitives.** exp, ln, log1p, expm1, pow, sin, cos, tan, atan and log2 are correctly rounded,
 where glibc misrounds some calls at the last ulp (expm1 one in twenty, the others fewer). A value that depends on one of those can move by an
@@ -97,9 +98,9 @@ Eigenvalue ties in the Jacobi keep their order, and so do the KS test's.
 **15. Debug.** Rust's `{:?}` and `{:#?}` become `x.debug(sb, alternate)` with `alternate` 0 or 1, the same text. A
 String field escapes ASCII as Rust's `str` Debug does, and leaves non-ASCII bytes as they are.
 
-**16. Documents bayan refuses.** serde_json skips an unknown member unread, so it accepts a document whose skipped
-member holds a duplicate key, nests past 128 levels or holds a lone surrogate. 2.0's reader (bayan) refuses the whole
-document. Every other document reads as 1.3.0 read it.
+**16. A document nested past 128 levels.** serde_json skips an unknown member unread, so it accepts a document whose
+skipped member nests deeper than that. 2.0's reader refuses the whole document. Every other document reads as 1.3.0 read
+it. (Before 2.0.3 a skipped member that held a duplicate key or a lone surrogate was refused too.)
 
 **17. NaN eigenvalues in PCA.** Overflowing data can make an eigenvalue NaN. Its sign is canonicalized before the
 sort, so the component order is the same on every target (1.3.0's followed the hardware's NaN sign).

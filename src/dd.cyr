@@ -6,7 +6,7 @@
 # transformations of src/crmath.cyr (kimiya's TwoSum, Fast2Sum and Dekker's product), so each operation is near 2^-104
 # relative. The logarithm and the exponential are kimiya's double-double cores, near 2^-80 and 2^-70 relative.
 #
-# UPSTREAM(L8): ganita:docs/development/issues/2026-11-15-special-functions-scope-request.md
+# UPSTREAM(L8): ganita:docs/development/issues/archived/2026-11-15-special-functions-scope-request.md
 #   replace with ganita's double-double type if it takes the special functions on; parity: every *.ref.tsv row
 
 # (ah + al) + (bh + bl) as a double-double.
@@ -115,7 +115,7 @@ fn _pmn_dd_expm1(th: f64, tl: f64): (f64, f64) {
     # it there (both callers keep t small), but 2^e wrapped past e = 1023 and gave NaN or −1.
     var top: f64 = _PMN_KM_CR_EXPM1_OVF;
     if (th > top) {
-        var inf: f64 = _PMN_F64_INFINITY;
+        var inf: f64 = F64_INFINITY;
         return (inf, 0.0);
     }
     var eh, el, e = _pmn_km_exp_core(th, tl);

@@ -34,7 +34,8 @@ Accuracy is part of the contract ([ADR 009](docs/decisions/009-correct-rounding-
 - erf and erfc are **correctly rounded**;
 - Φ is within 1 ulp, lnΓ within 2, the incomplete gamma within 4 and the incomplete beta within 8, each over its
   stated domain;
-- the same inputs give **the same bits on every target** (x86_64 ELF, PE and aarch64).
+- the same inputs give **the same bits on every target** (x86_64 ELF, PE and aarch64), but for the sign of a NaN that
+  the arithmetic makes (∞ − ∞, 0/0), which is the hardware's.
 
 1.3.0 called glibc, and so carried its last-ulp misrounds and its own special functions. Its lnΓ was up to 4.3×10¹³
 ulp off beside 1 and 2, and its incomplete gamma and beta up to 485 and 583. 2.0 matches 1.3.0 bit for bit
